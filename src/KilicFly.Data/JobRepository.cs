@@ -116,11 +116,18 @@ public sealed class JobRepository(Database db)
             new { jobId, pilotId }) == 1;
     }
 
-    public void Finish(long jobId, bool delivered)
+    public void Finish(long jobId, bool delivered, long? flightId = null)
     {
         using var c = db.Open();
-        c.Execute("UPDATE jobs SET status = @status WHERE id = @jobId",
-            new { jobId, status = delivered ? "completed" : "failed" });
+        c.Execute("UPDATE jobs SET status = @status, flight_id = COALESCE(@flightId, flight_id) WHERE id = @jobId",
+            new { jobId, flightId, status = delivered ? "completed" : "failed" });
+    }
+
+    /// <summary>Puts an accepted job back on the board (a multi-job flight that couldn't start).</summary>
+    public void Unaccept(long jobId)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE jobs SET status = 'available', pilot_id = NULL, accepted_utc = NULL WHERE id = @jobId AND status = 'in_progress'", new { jobId });
     }
 
     /// <summary>Contracts left 'in progress' by a closed app can no longer be flown.</summary>
@@ -147,8 +154,27 @@ public sealed class JobRepository(Database db)
     }
 }
 
-public sealed class JobRow
+public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
 {
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+    private bool _picked;
+    /// <summary>Picked to fly together with other jobs to the same place.</summary>
+    public bool Picked
+    {
+        get => _picked;
+        set
+        {
+            if (_picked == value) return;
+            _picked = value;
+            PropertyChanged?.Invoke(this, new(nameof(Picked)));
+            PropertyChanged?.Invoke(this, new(nameof(PickText)));
+        }
+    }
+    public string PickText => Picked ? "\u2713 Added" : "+ Add";
+
+    public BundleItem ToBundleItem() => new(Id, Dep, Arr, DistanceNm, (int)PayloadLbs, (int)Pax, License, TimeLimitMin);
+
     public long Id { get; set; }
     public string Kind { get; set; } = "";
     public string Dep { get; set; } = "";

@@ -249,8 +249,25 @@
                                         <TextBlock Text="{Binding WeatherStatus}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding WeatherStatus}"/>
                                     </StackPanel>
                                 </DockPanel>
+                                <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="10,6" CornerRadius="6" Background="#1A2A3D">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="{Binding PickedCount}" ContentStringFormat="Fly {0} job(s)" Command="{Binding FlyPickedCommand}" Padding="14,4" Margin="6,0,0,0"
+                                                ToolTip="Carry every picked job on one flight. Each job pays in full."/>
+                                        <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearPickedCommand}" Padding="10,4"/>
+                                        <TextBlock Text="{Binding PickedText}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding PickedText}"/>
+                                    </DockPanel>
+                                </Border>
                                 <DataGrid ItemsSource="{Binding Jobs}">
                                     <DataGrid.Columns>
+                                        <DataGridTemplateColumn Width="72">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="{Binding PickText}" Padding="6,2" Margin="0,2" ToolTip="Add to the jobs carried together (same destination)"
+                                                            Command="{Binding DataContext.PickJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
                                         <DataGridTextColumn Header="TYPE" Binding="{Binding KindText}" SortMemberPath="Kind" Width="70"/>
                                         <DataGridTextColumn Header="TO" Binding="{Binding Arr}" Width="60"/>
                                         <DataGridTextColumn Header="AIRPORT" Binding="{Binding ArrName}" Width="*"/>

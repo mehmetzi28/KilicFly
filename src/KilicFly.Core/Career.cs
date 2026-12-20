@@ -63,8 +63,9 @@ public static class Achievements
 }
 
 /// <summary>What one finished flight did, for daily goals.</summary>
+/// <summary>What one finished flight did, for daily goals. <paramref name="Jobs"/> and <paramref name="Kinds"/> cover flights carrying several jobs.</summary>
 public sealed record GoalFlight(bool Completed, bool JobDelivered, JobKind? Kind, double DistanceNm, double AirMinutes,
-    double LandingVsFpm, int Score, bool NewAirport);
+    double LandingVsFpm, int Score, bool NewAirport, int Jobs = 1, IReadOnlyList<JobKind>? Kinds = null);
 
 public enum GoalType { Jobs, Kind, Distance, Soft, Score, NewAirport, AirTime }
 
@@ -88,8 +89,8 @@ public sealed record DailyGoal(int Slot, GoalType Type, double Target, JobKind? 
         if (!f.Completed) return 0;
         return Type switch
         {
-            GoalType.Jobs => f.JobDelivered ? 1 : 0,
-            GoalType.Kind => f.JobDelivered && f.Kind == Kind ? 1 : 0,
+            GoalType.Jobs => f.JobDelivered ? Math.Max(1, f.Jobs) : 0,
+            GoalType.Kind => f.JobDelivered && (f.Kinds is { } ks ? Kind is { } k && ks.Contains(k) : f.Kind == Kind) ? 1 : 0,
             GoalType.Distance => f.DistanceNm,
             GoalType.Soft => f.LandingVsFpm < 0 && -f.LandingVsFpm < Target ? Target : 0,
             GoalType.Score => f.Score >= Target ? Target : 0,

@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
 
     public Database(string? path = null)
     {
@@ -237,6 +237,12 @@ public sealed class Database
                     closed_utc     TEXT
                 );
                 """);
+        }
+        if (current < 11)
+        {
+            // v11: several jobs on one flight. Each job remembers the flight that carried it.
+            AddColumn(c, "jobs", "flight_id", "INTEGER REFERENCES flight_logs(id)");
+            c.Execute("UPDATE jobs SET flight_id = (SELECT f.id FROM flight_logs f WHERE f.job_id = jobs.id) WHERE flight_id IS NULL");
         }
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }

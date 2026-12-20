@@ -8,7 +8,11 @@ namespace KilicFly.App.Services;
 public sealed record FlightAircraft(long Id, string Registration, AircraftType Type, bool Rented);
 
 public sealed record FlightOutcome(FlightReport Report, ScoreResult Score, FlightPhase Phase,
-    FlightAircraft? Aircraft, IReadOnlyList<Charge> Charges, double ConditionLoss, FailurePlan? Failure);
+    FlightAircraft? Aircraft, IReadOnlyList<Charge> Charges, double ConditionLoss, FailurePlan? Failure)
+{
+    /// <summary>The logbook entry of this flight.</summary>
+    public long FlightId { get; init; }
+}
 
 /// <summary>
 /// Owns the SimConnect link and the flight in progress. All tracker work happens on the
@@ -183,7 +187,7 @@ public sealed class FlightSession : IDisposable
             if (Failures.Reward(f, tr.Phase, r.Diverted, score.Payout) is { } bonus) charges.Add(bonus);
         }
         _logbook.Finish(_flightId, _pilotId, r, score, tr.Phase, _aircraft?.Id, loss, charges);
-        Finished?.Invoke(new FlightOutcome(r, score, tr.Phase, _aircraft, charges, loss, failure));
+        Finished?.Invoke(new FlightOutcome(r, score, tr.Phase, _aircraft, charges, loss, failure) { FlightId = _flightId });
     }
 
     public void Dispose()

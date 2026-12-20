@@ -25,8 +25,8 @@ public sealed class CareerRepository(Database db)
             """, new { pilotId, butter = Achievements.ButterFpm, great = Achievements.GreatScore });
         var kinds = c.Query<KindCount>(
             """
-            SELECT j.kind AS Kind, COUNT(*) AS N FROM flight_logs f JOIN jobs j ON j.id = f.job_id
-            WHERE f.pilot_id = @pilotId AND f.result = 'completed' GROUP BY j.kind
+            SELECT j.kind AS Kind, COUNT(DISTINCT j.id) AS N FROM flight_logs f JOIN jobs j ON (j.flight_id = f.id OR j.id = f.job_id)
+            WHERE f.pilot_id = @pilotId AND f.result = 'completed' AND j.status = 'completed' GROUP BY j.kind
             """, new { pilotId }).ToDictionary(k => k.Kind, k => (int)k.N);
         var passport = Passport(c, pilotId);
         var owned = c.ExecuteScalar<long>("SELECT COUNT(*) FROM aircraft WHERE pilot_id = @pilotId AND ownership = 'owned'", new { pilotId });

@@ -17,7 +17,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly JobRepository _jobs;
     private readonly HangarRepository _hangar;
     private FleetRow? _activeAircraft;
-    private long? _activeJobId;
+    private List<long> _activeJobIds = [];
     private DateTime? _activeDeadlineUtc;
     private readonly ReputationRepository _reputation;
     private readonly CompanyRepository _company;
@@ -27,7 +27,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private SimBriefPlan? _simBrief;
     private string? _simBriefPln;
-    private JobKind? _activeJobKind;
+    private List<JobKind> _activeJobKinds = [];
     private GameMode _mode = GameModes.Normal;
     private readonly CompanyOperations _operations;
     private readonly DispatcherTimer _companyTimer;
@@ -122,9 +122,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private string _departure = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(WeatherCommand))] private string _arrival = "";
     [ObservableProperty] private string _payloadLbs = "";
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(JumpCommand))]
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(JumpCommand))]
     private bool _flightActive;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private bool _ready;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private bool _ready;
 
     [ObservableProperty] private string _phase = "No flight";
     [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
@@ -193,8 +193,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         HasResult = false;
         Events.Clear();
-        _activeJobId = null;
-        _activeJobKind = null;
+        _activeJobIds = [];
+        _activeJobKinds = [];
         _session.BeginFlight(_pilotId, plan, reward, xp, jobId: null, ac,
             PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao), _mode);
         ShowNewFlightOnMap(dep, arr);
@@ -212,58 +212,131 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private bool CanFlyJob(JobRow? job) => job is not null && job.CanFly && Ready && !FlightActive;
 
+    /// <summary>Fly button on a row: that job alone, or every picked job when the row is one of them.</summary>
     [RelayCommand(CanExecute = nameof(CanFlyJob))]
     private void FlyJob(JobRow? job)
     {
-        if (job is null || FlightActive || _activeAircraft is null) return;
+        if (job is null) return;
+        FlyJobs(job.Picked ? Jobs.Where(j => j.Picked).ToList() : [job]);
+    }
+
+    private bool CanFlyPicked() => Ready && !FlightActive && PickedCount > 0;
+
+    [RelayCommand(CanExecute = nameof(CanFlyPicked))]
+    private void FlyPicked() => FlyJobs(Jobs.Where(j => j.Picked).ToList());
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(FlyPickedCommand))] private int _pickedCount;
+    [ObservableProperty] private string _pickedText = "";
+    private readonly HashSet<long> _picked = [];
+
+    /// <summary>Adds a job to (or takes it off) the jobs flown together.</summary>
+    [RelayCommand]
+    private void PickJob(JobRow? job)
+    {
+        if (job is null) return;
+        if (job.Picked) { job.Picked = false; _picked.Remove(job.Id); UpdatePicked(); return; }
+        if (_activeAircraft is null || !job.CanFly) { AddLog(job.Problem.Length > 0 ? job.Problem : "Rent or buy an aircraft first."); return; }
+        var picked = Jobs.Where(j => j.Picked).Select(j => j.ToBundleItem()).ToList();
+        if (JobBundles.Problem(picked, job.ToBundleItem(), _activeAircraft.ToType()) is { } why) { AddLog($"Can't add the job to {job.Arr}: {why}."); return; }
+        job.Picked = true;
+        _picked.Add(job.Id);
+        UpdatePicked();
+    }
+
+    [RelayCommand]
+    private void ClearPicked()
+    {
+        foreach (var j in Jobs) j.Picked = false;
+        _picked.Clear();
+        UpdatePicked();
+    }
+
+    private void UpdatePicked()
+    {
+        var picked = Jobs.Where(j => j.Picked).ToList();
+        PickedCount = picked.Count;
+        if (picked.Count == 0) { PickedText = "Tip: press + Add on jobs to the same destination to carry them on one flight."; return; }
+        var t = _activeAircraft?.ToType();
+        var lbs = picked.Sum(j => j.PayloadLbs);
+        var pax = picked.Sum(j => j.Pax);
+        PickedText = $"{picked.Count} job(s) to {picked[0].Arr}: {lbs:N0}{(t is null ? "" : $" of {t.MaxPayloadLbs:N0}")} lb" +
+                     $"{(pax > 0 ? $", {pax}{(t is null ? "" : $" of {t.Seats}")} seats" : "")}, pays up to {picked.Sum(j => j.Reward):N0} cr";
+    }
+
+    private void FlyJobs(IReadOnlyList<JobRow> jobs)
+    {
+        if (jobs.Count == 0 || FlightActive || _activeAircraft is null) return;
         var aircraft = ToFlightAircraft(_activeAircraft);
-        var dep = _db.FindAirport(job.Dep);
-        var arr = _db.FindAirport(job.Arr);
-        if (dep is null || arr is null || !_jobs.Accept(job.Id, _pilotId))
+        var items = new List<BundleItem>();
+        foreach (var j in jobs)
         {
-            AddLog("That job is no longer available.");
-            RefreshBoard();
-            return;
+            if (JobBundles.Problem(items, j.ToBundleItem(), aircraft.Type) is { } why) { AddLog($"Can't fly these jobs together: {why}."); return; }
+            items.Add(j.ToBundleItem());
+        }
+        var first = jobs[0];
+        var dep = _db.FindAirport(first.Dep);
+        var arr = _db.FindAirport(first.Arr);
+        var accepted = new List<JobRow>();
+        foreach (var j in jobs)
+        {
+            if (dep is null || arr is null || !_jobs.Accept(j.Id, _pilotId))
+            {
+                foreach (var a in accepted) _jobs.Unaccept(a.Id);
+                AddLog(jobs.Count == 1 ? "That job is no longer available." : $"The job to {j.Arr} ({j.Description}) is no longer available, so none were started.");
+                RefreshBoard();
+                return;
+            }
+            accepted.Add(j);
         }
 
-        var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + job.PayloadLbs / 10, 60, 120));
-        var plan = new FlightPlan(dep, arr, job.PayloadLbs + PilotAllowanceLbs, boarding, boarding,
-            DeadlineUtc: job.TimeLimitMin is { } m ? DateTime.UtcNow.AddMinutes(m * _mode.DeadlineFactor) : null,
-            DepartureRunways: _db.Runways(dep.Icao));
+        var payloadLbs = jobs.Sum(j => j.PayloadLbs);
+        var pax = (int)jobs.Sum(j => j.Pax);
+        var limit = JobBundles.TimeLimit(items);
+        var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + payloadLbs / 10, 60, 120));
+        var plan = new FlightPlan(dep!, arr!, payloadLbs + PilotAllowanceLbs, boarding, boarding,
+            DeadlineUtc: limit is { } m ? DateTime.UtcNow.AddMinutes(m * _mode.DeadlineFactor) : null,
+            DepartureRunways: _db.Runways(dep!.Icao));
 
         HasResult = false;
         Events.Clear();
-        _activeJobId = job.Id;
-        _activeJobKind = job.JobKind;
+        _activeJobIds = jobs.Select(j => j.Id).ToList();
+        _activeJobKinds = jobs.Select(j => j.JobKind).ToList();
         _activeDeadlineUtc = plan.DeadlineUtc;
-        Departure = job.Dep;
-        Arrival = job.Arr;
-        PayloadLbs = job.PayloadLbs.ToString();
-        var (wxFactor, wxWhy) = Metars.PayFactor(_weather.CachedMetar(job.Dep), _weather.CachedMetar(job.Arr));
-        var reward = (int)Math.Round(job.Reward * wxFactor);
-        _session.BeginFlight(_pilotId, plan, reward, (int)job.Xp, job.Id, aircraft,
-            PlanFailure(_activeAircraft, job.DistanceNm), FuelFactor(dep.Icao), _mode);
-        ShowNewFlightOnMap(dep, arr);
+        Departure = first.Dep;
+        Arrival = first.Arr;
+        PayloadLbs = payloadLbs.ToString();
+        var (wxFactor, wxWhy) = Metars.PayFactor(_weather.CachedMetar(first.Dep), _weather.CachedMetar(first.Arr));
+        var reward = (int)Math.Round(jobs.Sum(j => j.Reward) * wxFactor);
+        _session.BeginFlight(_pilotId, plan, reward, (int)jobs.Sum(j => j.Xp), first.Id, aircraft,
+            PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode);
+        ShowNewFlightOnMap(dep, arr!);
         FlightActive = true;
-        Jobs.Remove(job);
-        ShowCurrentJob($"{job.KindText.ToUpperInvariant()}  {job.Dep} \u2192 {job.Arr} {job.ArrName}",
-            $"{job.Description} \u00b7 {job.LoadText} \u00b7 {job.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
+        foreach (var j in jobs) { Jobs.Remove(j); _picked.Remove(j.Id); }
+        UpdatePicked();
+        var loadText = pax > 0 ? $"{pax} pax ({payloadLbs:N0} lb)" : $"{payloadLbs:N0} lb";
+        var what = jobs.Count == 1 ? first.Description : string.Join(" + ", jobs.Select(j => j.Description));
+        ShowCurrentJob(jobs.Count == 1
+                ? $"{first.KindText.ToUpperInvariant()}  {first.Dep} \u2192 {first.Arr} {first.ArrName}"
+                : $"{jobs.Count} JOBS  {first.Dep} \u2192 {first.Arr} {first.ArrName}",
+            $"{what} \u00b7 {loadText} \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
 
-        AddLog($"{job.KindText} job: {job.Description} to {job.Arr} ({job.ArrName}), {job.DistanceText}, pays up to {reward:N0} cr.");
+        foreach (var j in jobs)
+            AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.LoadText}, pays up to {j.Reward:N0} cr.");
+        if (jobs.Count > 1) AddLog($"{jobs.Count} jobs on one flight: {loadText}, {first.DistanceText}, pays up to {reward:N0} cr in total.");
         if (wxWhy.Length > 0) AddLog(wxWhy + ".");
-        foreach (var line in WeatherWarnings(job.Dep, job.Arr, aircraft.Type)) AddLog("\u26a0 " + line);
-        if (LandingFees.Fee(_db.AirportType(job.Arr), aircraft.Type) is var fee and > 0)
-            AddLog($"Landing fee at {job.Arr}: about {fee * _mode.CostFactor:N0} cr.");
-        AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour * _mode.CostFactor:N0} cr per hour" : "")}. Fuel is charged at the end.");
-        var fromSimBrief = _simBrief is { } sb && sb.Matches(job.Dep, job.Arr) && sb.RampFuelLbs > 0;
-        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, job.DistanceNm);
+        foreach (var line in WeatherWarnings(first.Dep, first.Arr, aircraft.Type)) AddLog("\u26a0 " + line);
+        if (LandingFees.Fee(_db.AirportType(first.Arr), aircraft.Type) is var fee and > 0)
+            AddLog($"Landing fee at {first.Arr}: about {fee * _mode.CostFactor:N0} cr.");
+        AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {Math.Round(aircraft.Type.RentPerHour * _mode.CostFactor):N0} cr per hour" : "")}. Fuel is charged at the end.");
+        var fromSimBrief = _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
+        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
         if (fromSimBrief && AutoFuel) AddLog($"Using your SimBrief block fuel: {fuel:N0} lb.");
-        if (AutoLoad && _session.ApplyLoadout(new LoadoutRequest((int)job.PayloadLbs, (int)job.Pax, PilotAllowanceLbs, fuel)))
-            AddLog($"Loading {job.LoadText}{(fuel is { } f ? $" and {f:N0} lb of fuel" : "")} into the aircraft\u2026");
+        if (AutoLoad && _session.ApplyLoadout(new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel)))
+            AddLog($"Loading {loadText}{(fuel is { } f ? $" and {f:N0} lb of fuel" : "")} into the aircraft\u2026");
         else
-            AddLog($"Load {job.LoadText} in the sim's payload menu. KilicFly expects about {job.PayloadLbs + PilotAllowanceLbs:N0} lb including you.");
-        if (job.TimeLimitMin is { } limit)
-            AddLog($"Time limit {limit * _mode.DeadlineFactor:0} min from now: park at {job.Arr} by {DateTime.Now.AddMinutes(limit * _mode.DeadlineFactor):HH:mm} or the pay is halved.");
+            AddLog($"Load {loadText} in the sim's payload menu. KilicFly expects about {payloadLbs + PilotAllowanceLbs:N0} lb including you.");
+        if (limit is { } lim)
+            AddLog($"Time limit {lim * _mode.DeadlineFactor:0} min from now: park at {first.Arr} by {DateTime.Now.AddMinutes(lim * _mode.DeadlineFactor):HH:mm} or the pay is halved.");
     }
 
     [RelayCommand]
@@ -297,8 +370,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             j.DeadlineFactor = _mode.DeadlineFactor;
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
+            j.Picked = j.CanFly && _picked.Contains(j.Id);
             Jobs.Add(j);
         }
+        _picked.IntersectWith(Jobs.Where(j => j.Picked).Select(j => j.Id)); // taken by an AI pilot, expired, or another aircraft
+        UpdatePicked();
         _ = LoadBoardWeatherAsync(origin.Icao);
         MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
             Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
@@ -705,8 +781,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var arr = r.ActualArrivalIcao;
             var newAirport = arr is not null && _career.IsNewAirport(_pilotId, arr, _career.LastFlightId(_pilotId));
-            var flight = new GoalFlight(o.Phase == FlightPhase.Completed, delivered, _activeJobKind, r.DistanceFlownNm, r.AirMinutes,
-                r.LandingVsFpm ?? 0, o.Score.Score, newAirport);
+            var flight = new GoalFlight(o.Phase == FlightPhase.Completed, delivered, _activeJobKinds.FirstOrDefault() is var k && _activeJobKinds.Count > 0 ? k : null,
+                r.DistanceFlownNm, r.AirMinutes, r.LandingVsFpm ?? 0, o.Score.Score, newAirport, Math.Max(1, _activeJobKinds.Count), _activeJobKinds);
             if (newAirport) lines.Add($"New airport in your passport: {arr}");
             lines.AddRange(_career.RecordFlight(_pilotId, Today, flight));
             lines.AddRange(_career.CheckAchievements(_pilotId).Select(a => $"\U0001F3C6 Achievement: {a.Title} (+{a.RewardCr:N0} cr, +{a.RewardXp} XP)"));
@@ -1106,11 +1182,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var s = o.Score;
         string? standingLine = null;
         var jobDelivered = false;
-        if (_activeJobId is { } jobId)
+        if (_activeJobIds.Count > 0)
         {
             var delivered = o.Phase == FlightPhase.Completed && !r.Diverted;
             jobDelivered = delivered;
-            _jobs.Finish(jobId, delivered);
+            foreach (var jobId in _activeJobIds) _jobs.Finish(jobId, delivered, o.FlightId);
             var change = Reputation.Change(delivered, s.Score,
                 late: _activeDeadlineUtc is { } due && r.BlockOnUtc > due,
                 hardLanding: r.LandingVsFpm < Scorer.HardLandingFpm,
@@ -1118,7 +1194,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var depRep = _reputation.Apply(_pilotId, r.DepartureIcao, change, delivered);
             var arrRep = _reputation.Apply(_pilotId, r.PlannedArrivalIcao, change / 2, delivered);
             standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}, {r.PlannedArrivalIcao} {change / 2:+0.#;-0.#;0} \u2192 {arrRep:F0}";
-            _activeJobId = null;
+            _activeJobIds = [];
             _activeDeadlineUtc = null;
         }
         Phase = o.Phase.ToString();
@@ -1153,7 +1229,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             lines.Add($"\u26a0 You flew the sim's \"{r.AircraftTitle}\", but {flown.Registration} is a {flown.Type.Name}. No penalty yet.");
         var career = RecordCareer(o, jobDelivered).ToList();
         if (career.Count > 0) { lines.Add(""); lines.AddRange(career); }
-        _activeJobKind = null;
+        _activeJobKinds = [];
         ResultBody = string.Join(Environment.NewLine, lines);
         HasResult = true;
 
