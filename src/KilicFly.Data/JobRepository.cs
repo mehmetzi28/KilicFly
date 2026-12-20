@@ -179,6 +179,9 @@ public sealed class JobRow
         JobKind.Medical => "Medical",
         _ => "Cargo",
     };
+    /// <summary>Destination weather for the board (set by the app after a METAR fetch).</summary>
+    public string WeatherText { get; set; } = "";
+    public double WeatherFactor { get; set; } = 1;
     public string LoadText => Pax > 0 ? $"{Pax} pax ({PayloadLbs:N0} lb)" : $"{PayloadLbs:N0} lb";
     public string DistanceText => $"{DistanceNm:F0} nm";
     public string RewardText => $"{Reward:N0} cr";

@@ -231,6 +231,12 @@ public sealed class Database
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }
 
+    public string FindAirportName(string icao)
+    {
+        using var c = Open();
+        return c.ExecuteScalar<string?>("SELECT name FROM airports WHERE ident = @icao", new { icao }) ?? "";
+    }
+
     public AirportRef? FindAirport(string icao)
     {
         using var c = Open();

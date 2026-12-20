@@ -221,6 +221,8 @@
                         </Grid>
                         <Button Content="Send flight plan to MSFS" Command="{Binding SendPlanCommand}" Margin="0,8,0,0"
                                 ToolTip="Builds a plan for your aircraft (VOR route, cruise level, runways), sends it to MSFS and saves a .PLN in Documents\KilicFly\Flight Plans"/>
+                        <Button Content="Weather briefing" Command="{Binding WeatherCommand}" Margin="0,6,0,0"
+                                ToolTip="Real-world METAR and TAF for the departure and arrival, with crosswind for the best runway"/>
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -390,6 +392,7 @@
                                 <StackPanel>
                                     <TextBlock Text="{Binding BoardTitle}" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="{Binding FuelText}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding WeatherStatus}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding WeatherStatus}"/>
                                 </StackPanel>
                             </DockPanel>
                             <DataGrid ItemsSource="{Binding Jobs}">
@@ -403,11 +406,15 @@
                                     <DataGridTextColumn Header="PAYS" Binding="{Binding RewardText}" SortMemberPath="Reward" Width="80"/>
                                     <DataGridTextColumn Header="XP" Binding="{Binding Xp}" Width="40"/>
                                     <DataGridTextColumn Header="LIMIT" Binding="{Binding LimitText}" SortMemberPath="TimeLimitMin" Width="50"/>
+                                    <DataGridTextColumn Header="WX" Binding="{Binding WeatherText}" SortMemberPath="WeatherFactor" Width="80"/>
                                     <DataGridTextColumn Header="EXPIRES" Binding="{Binding ExpiresText}" SortMemberPath="ExpiresUtc" Width="60"/>
-                                    <DataGridTemplateColumn Width="180">
+                                    <DataGridTemplateColumn Width="215">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel Orientation="Horizontal">
+                                                <Button Content="WX" Padding="6,2" Margin="0,2,4,2" ToolTip="Weather briefing: METAR, TAF and crosswind at both ends"
+                                                        Command="{Binding DataContext.JobWeatherCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"/>
                                                 <Button Content="SimBrief" Padding="8,2" Margin="0,2,4,2" ToolTip="Plan this job in SimBrief (opens your browser), then use Import plan"
                                                         Command="{Binding DataContext.OpenSimBriefCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding}"/>

@@ -33,6 +33,23 @@ public static class Dialogs
         Margin = new Thickness(0, 12, 0, 3),
     };
 
+    /// <summary>Shows read-only text (a weather briefing) in a monospaced, copyable box.</summary>
+    public static void ShowText(string title, string text)
+    {
+        var w = MakeWindow(title, 760);
+        var box = new TextBox
+        {
+            Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 560,
+        };
+        var close = new Button { Content = "Close", IsCancel = true, IsDefault = true, Padding = new Thickness(16, 4, 16, 4), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        panel.Children.Add(box);
+        panel.Children.Add(close);
+        w.Content = panel;
+        w.ShowDialog();
+    }
+
     /// <summary>Asks for one line of text. Null when cancelled.</summary>
     public static string? AskText(string title, string prompt, string initial)
     {

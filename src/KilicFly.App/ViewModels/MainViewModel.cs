@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly CompanyRepository _company;
     private readonly CareerRepository _career;
     private readonly FinanceRepository _finance;
+    private readonly WeatherService _weather = new();
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private SimBriefPlan? _simBrief;
     private string? _simBriefPln;
@@ -85,6 +86,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _simBriefUser = "";
     [ObservableProperty] private string _modeText = "";
     [ObservableProperty] private string _financeSummary = "";
+    [ObservableProperty] private string _weatherStatus = "";
     [ObservableProperty, NotifyPropertyChangedFor(nameof(LoanQuote))] private string _loanAmount = "25000";
     [ObservableProperty] private string _loanLimitText = "";
     public ObservableCollection<WeekRow> FinanceWeeks { get; } = [];
@@ -117,12 +119,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _autoFuel = true;
     [ObservableProperty] private string _fuelText = "";
 
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand))] private string _departure = "";
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand))] private string _arrival = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private string _departure = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(WeatherCommand))] private string _arrival = "";
     [ObservableProperty] private string _payloadLbs = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(JumpCommand))]
     private bool _flightActive;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand))] private bool _ready;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private bool _ready;
 
     [ObservableProperty] private string _phase = "No flight";
     [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
@@ -237,15 +239,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Departure = job.Dep;
         Arrival = job.Arr;
         PayloadLbs = job.PayloadLbs.ToString();
-        _session.BeginFlight(_pilotId, plan, (int)job.Reward, (int)job.Xp, job.Id, aircraft,
+        var (wxFactor, wxWhy) = Metars.PayFactor(_weather.CachedMetar(job.Dep), _weather.CachedMetar(job.Arr));
+        var reward = (int)Math.Round(job.Reward * wxFactor);
+        _session.BeginFlight(_pilotId, plan, reward, (int)job.Xp, job.Id, aircraft,
             PlanFailure(_activeAircraft, job.DistanceNm), FuelFactor(dep.Icao), _mode);
         ShowNewFlightOnMap(dep, arr);
         FlightActive = true;
         Jobs.Remove(job);
         ShowCurrentJob($"{job.KindText.ToUpperInvariant()}  {job.Dep} \u2192 {job.Arr} {job.ArrName}",
-            $"{job.Description} \u00b7 {job.LoadText} \u00b7 {job.DistanceText} \u00b7 pays up to {job.RewardText} \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
+            $"{job.Description} \u00b7 {job.LoadText} \u00b7 {job.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
 
-        AddLog($"{job.KindText} job: {job.Description} to {job.Arr} ({job.ArrName}), {job.DistanceText}, pays up to {job.RewardText}.");
+        AddLog($"{job.KindText} job: {job.Description} to {job.Arr} ({job.ArrName}), {job.DistanceText}, pays up to {reward:N0} cr.");
+        if (wxWhy.Length > 0) AddLog(wxWhy + ".");
+        foreach (var line in WeatherWarnings(job.Dep, job.Arr, aircraft.Type)) AddLog("\u26a0 " + line);
         if (LandingFees.Fee(_db.AirportType(job.Arr), aircraft.Type) is var fee and > 0)
             AddLog($"Landing fee at {job.Arr}: about {fee * _mode.CostFactor:N0} cr.");
         AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour:N0} cr per hour" : "")}. Fuel is charged at the end.");
@@ -291,6 +297,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
             Jobs.Add(j);
         }
+        _ = LoadBoardWeatherAsync(origin.Icao);
         MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
             Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
         BoardTitle = here is null
@@ -460,6 +467,88 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MapView.CentreOn(new MapPoint(dest.Lat, dest.Lon), 300);
         AddLog($"Jumped to {dest.Icao}{(aircraft is null ? "" : $" with {_activeAircraft!.Registration}")}. Move your aircraft there in the sim too.");
     }
+
+    // ---------- weather ----------
+
+    /// <summary>Fetches METARs for the board and shows each destination's weather (and the weather pay) on its row.</summary>
+    private async Task LoadBoardWeatherAsync(string origin)
+    {
+        var jobs = Jobs.ToList();
+        if (!await _weather.RefreshAsync(jobs.Select(j => j.Arr).Prepend(origin)))
+        {
+            WeatherStatus = "Real-world weather is unavailable (no internet?), so jobs pay no weather bonus.";
+            return;
+        }
+        var dep = _weather.CachedMetar(origin);
+        WeatherStatus = dep is null ? $"{origin} has no weather report." : $"{origin} now: {dep.Decoded}";
+        foreach (var j in jobs)
+        {
+            var arr = _weather.CachedMetar(j.Arr);
+            var (factor, _) = Metars.PayFactor(dep, arr);
+            j.WeatherFactor = factor;
+            j.WeatherText = arr is null ? "\u2013" : $"{arr.Category}{(factor > 1 ? $" +{factor - 1:P0}" : "")}";
+        }
+        if (!Jobs.SequenceEqual(jobs)) return; // the board changed meanwhile
+        Jobs.Clear();
+        foreach (var j in jobs) Jobs.Add(j);
+    }
+
+    private IEnumerable<string> WeatherWarnings(string depIcao, string arrIcao, AircraftType? type)
+    {
+        foreach (var icao in new[] { depIcao, arrIcao }.Distinct())
+        {
+            if (_weather.CachedMetar(icao) is not { } m) continue;
+            if (m.Thunder) yield return $"Thunderstorms at {icao}.";
+            if (m.Category == FlightCategory.LIFR) yield return $"{icao} is below normal minimums (LIFR): {m.Decoded}.";
+            if (type is not null && Metars.BestRunway(m, _db.Runways(icao)) is { } rw && rw.CrossKt > Metars.CrosswindLimitKt(type.License))
+                yield return $"Crosswind {rw.CrossKt} kt on the best runway at {icao} ({rw.Runway}), above the {Metars.CrosswindLimitKt(type.License)} kt a {type.Name} handles well.";
+        }
+    }
+
+    private string Briefing(string depIcao, string arrIcao)
+    {
+        var type = _activeAircraft?.ToType();
+        var lines = new List<string>();
+        foreach (var (label, icao) in new[] { ("DEPARTURE", depIcao), ("ARRIVAL", arrIcao) })
+        {
+            lines.Add($"{label} {icao} {_db.FindAirportName(icao)}");
+            if (_weather.CachedMetar(icao) is { } m)
+            {
+                lines.Add($"  METAR  {m.Raw}");
+                lines.Add($"  {m.Decoded}");
+                if (Metars.BestRunway(m, _db.Runways(icao)) is { } rw)
+                    lines.Add($"  Best runway {rw.Runway}: {(rw.HeadKt >= 0 ? $"headwind {rw.HeadKt}" : $"tailwind {-rw.HeadKt}")} kt, crosswind {rw.CrossKt} kt" +
+                              (type is null ? "" : $" (your {type.IcaoType} limit {Metars.CrosswindLimitKt(type.License)} kt)"));
+            }
+            else lines.Add("  No METAR (the airport has no weather station). Check the nearest big airport.");
+            if (_weather.CachedTaf(icao) is { } taf) lines.Add($"  TAF  {taf}");
+            lines.Add("");
+        }
+        var (factor, why) = Metars.PayFactor(_weather.CachedMetar(depIcao), _weather.CachedMetar(arrIcao));
+        lines.Add(factor > 1 ? $"Jobs on this route pay {why}." : "No weather bonus on this route.");
+        lines.AddRange(WeatherWarnings(depIcao, arrIcao, type).Select(w => "\u26a0 " + w));
+        lines.Add("");
+        lines.Add("Real-world weather from aviationweather.gov. Set the sim to live weather to fly in it.");
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private async Task ShowBriefingAsync(string dep, string arr)
+    {
+        dep = dep.Trim().ToUpperInvariant();
+        arr = arr.Trim().ToUpperInvariant();
+        if (!await _weather.RefreshAsync([dep, arr]))
+        {
+            AddLog("Couldn't get weather from aviationweather.gov (no internet?).");
+            return;
+        }
+        Views.Dialogs.ShowText($"Weather briefing {dep} \u2192 {arr}", Briefing(dep, arr));
+    }
+
+    [RelayCommand]
+    private Task JobWeather(JobRow? job) => job is null ? Task.CompletedTask : ShowBriefingAsync(job.Dep, job.Arr);
+
+    [RelayCommand(CanExecute = nameof(CanSendPlan))]
+    private Task Weather() => ShowBriefingAsync(Departure, Arrival);
 
     // ---------- finance ----------
 
