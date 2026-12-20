@@ -133,7 +133,8 @@ public static class JobGenerator
             var rankMult = 1 + 0.05 * (Math.Max(1, rank) - 1);
             var reward = Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * kindMult * rankMult * CapacityMultiplier(ac) * payMultiplier);
             var xp = (int)Math.Round((30 + nm * 0.8) * kindMult);
-            int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 15) : null;
+            // Air time at cruise plus 25 %, and 25 minutes for boarding, taxi, climb and approach (big airports need it).
+            int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 25) : null;
 
             offers.Add(new JobOffer(kind, origin.Icao, dest.Icao, Math.Round(nm, 1), payload, pax, desc, reward, xp, limit,
                 nowUtc.AddHours(urgent || vip ? 1 + rng.Next(3) : 4 + rng.Next(21)), ac.License));

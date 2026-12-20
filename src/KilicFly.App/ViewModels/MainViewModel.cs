@@ -1285,6 +1285,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 late: _activeDeadlineUtc is { } due && r.BlockOnUtc > due,
                 hardLanding: r.LandingVsFpm < Scorer.HardLandingFpm,
                 aborted: o.Phase == FlightPhase.Aborted);
+            // Diverting after a failure is good airmanship: customers don't hold it against you.
+            if (o.Failure is not null && r.Diverted && o.Phase == FlightPhase.Completed) change = 0;
             var depRep = _reputation.Apply(_pilotId, r.DepartureIcao, change, delivered);
             var arrRep = _reputation.Apply(_pilotId, r.PlannedArrivalIcao, change / 2, delivered);
             standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}, {r.PlannedArrivalIcao} {change / 2:+0.#;-0.#;0} \u2192 {arrRep:F0}";

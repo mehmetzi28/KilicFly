@@ -16,6 +16,7 @@ public sealed record FlightRules
     public TimeSpan BounceMinAir { get; init; } = TimeSpan.FromSeconds(0.5); // airborne this long after touchdown = bounce
     public double TouchAndGoAglFt { get; init; } = 100.0;    // climbing above this after touchdown = touch-and-go
     public double RolloutEndKts { get; init; } = 30.0;
+    public double StallIgnoreBelowAglFt { get; init; } = 100.0; // stall horn in the flare is not scored
     public double TeleportKts { get; init; } = 1200.0;       // implied speed between samples above this = slew/teleport
     public TimeSpan TrackInterval { get; init; } = TimeSpan.FromSeconds(10);
     public double FlippedBankDeg { get; init; } = 60;        // on the ground and banked past this = on its side or inverted

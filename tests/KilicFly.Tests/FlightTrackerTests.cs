@@ -105,6 +105,18 @@ public class FlightTrackerTests
     }
 
     [Fact]
+    public void Time_acceleration_at_the_gate_is_not_scored()
+    {
+        var (sim, _, _) = Setup(Plan());
+        sim.SimRate = 8; sim.Run(10);   // waiting at the gate at 8x
+        Assert.Equal(1, sim.Tracker.Report.MaxSimRate);
+        sim.SimRate = 1; sim.Run(61);
+        sim.Brake = false; sim.Gs = 10; sim.Run(2);
+        sim.SimRate = 4; sim.Run(1);    // taxiing at 4x counts
+        Assert.Equal(4, sim.Tracker.Report.MaxSimRate);
+    }
+
+    [Fact]
     public void Teleport_voids_the_flight()
     {
         var (sim, _, _) = Setup(Plan());

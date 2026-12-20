@@ -105,7 +105,9 @@ public sealed class FlightTracker
     private void Monitor(in Telemetry t, TimeSpan dt)
     {
         if (string.IsNullOrEmpty(Report.AircraftTitle)) Report.AircraftTitle = t.AircraftTitle;
-        Report.MaxSimRate = Math.Max(Report.MaxSimRate, t.SimRate);
+        // Time acceleration only counts once you've left the gate: speeding up the wait while parked changes nothing.
+        if (Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn)
+            Report.MaxSimRate = Math.Max(Report.MaxSimRate, t.SimRate);
 
         if (_last is { } prev && dt > TimeSpan.Zero)
         {
@@ -125,7 +127,8 @@ public sealed class FlightTracker
             if (Phase.IsAirborne() || Phase is FlightPhase.TakeoffRoll or FlightPhase.Rollout)
             {
                 if (t.Overspeed) Report.OverspeedSeconds += dt.TotalSeconds;
-                if (t.StallWarning && !t.OnGround) Report.StallSeconds += dt.TotalSeconds;
+                // The horn sounding in the flare (or right at rotation) is normal technique, not a stall.
+                if (t.StallWarning && !t.OnGround && t.AltAglFt > _rules.StallIgnoreBelowAglFt) Report.StallSeconds += dt.TotalSeconds;
                 // Score sustained load only, in the air: single-frame G spikes (runway bumps, gear contact,
                 // sim glitches) are filtered by a ~0.3 s exponential average. Landing G is measured separately.
                 var a = 1 - Math.Exp(-dt.TotalSeconds / 0.3);
