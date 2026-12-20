@@ -254,7 +254,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var line in WeatherWarnings(job.Dep, job.Arr, aircraft.Type)) AddLog("\u26a0 " + line);
         if (LandingFees.Fee(_db.AirportType(job.Arr), aircraft.Type) is var fee and > 0)
             AddLog($"Landing fee at {job.Arr}: about {fee * _mode.CostFactor:N0} cr.");
-        AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour:N0} cr per hour" : "")}. Fuel is charged at the end.");
+        AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour * _mode.CostFactor:N0} cr per hour" : "")}. Fuel is charged at the end.");
         var fromSimBrief = _simBrief is { } sb && sb.Matches(job.Dep, job.Arr) && sb.RampFuelLbs > 0;
         var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, job.DistanceNm);
         if (fromSimBrief && AutoFuel) AddLog($"Using your SimBrief block fuel: {fuel:N0} lb.");
@@ -281,7 +281,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _jobs.EnsureBoard(origin, ac, rank, Reputation.BoardSize(rep), payMultiplier: Reputation.PayMultiplier(rep) * _mode.PayFactor);
         var standing = $"Standing {rep:F0} ({Reputation.Label(rep)})";
         var fuelFactor = FuelFactor(origin.Icao);
-        FuelText = $"Fuel at {origin.Icao} today: avgas {HangarRules.AvgasPerLb * fuelFactor:F2}, Jet A {HangarRules.JetAPerLb * fuelFactor:F2} cr/lb ({fuelFactor - 1:+0%;-0%;0%} vs usual)";
+        var shown = fuelFactor * _mode.CostFactor;
+        FuelText = $"Fuel at {origin.Icao} today: avgas {HangarRules.AvgasPerLb * shown:F2}, Jet A {HangarRules.JetAPerLb * shown:F2} cr/lb ({fuelFactor - 1:+0%;-0%;0%} vs usual{(_mode.CostFactor < 1 ? $", {_mode.Name} price" : "")})";
 
         string? common = _activeAircraft switch
         {
@@ -829,7 +830,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RentAircraft(object? row)
     {
         if (row is not CatalogRow t) return;
-        HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.RentPerHour:N0} cr per block hour plus fuel.");
+        HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.RentPerHour * _mode.CostFactor:N0} cr per block hour plus fuel.");
     }
 
     [RelayCommand(CanExecute = nameof(CanUseHangar))]
@@ -902,13 +903,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RefreshHangar()
     {
         Fleet.Clear();
-        foreach (var a in _hangar.Fleet(_pilotId)) Fleet.Add(a);
+        foreach (var a in _hangar.Fleet(_pilotId)) { a.CostFactor = _mode.CostFactor; Fleet.Add(a); }
         _activeAircraft = Fleet.FirstOrDefault(a => a.IsActive);
         AircraftText = _activeAircraft?.Summary ?? "None yet: rent or buy one in the Hangar tab";
 
         var held = _db.Licenses(_pilotId).ToHashSet();
         Catalog.Clear();
-        foreach (var t in _hangar.Catalog().Where(t => held.Contains(t.License))) Catalog.Add(t);
+        foreach (var t in _hangar.Catalog().Where(t => held.Contains(t.License))) { t.CostFactor = _mode.CostFactor; Catalog.Add(t); }
         Standings.Clear();
         foreach (var r in _reputation.All(_pilotId)) Standings.Add(r);
         LicenseList.Clear();

@@ -238,7 +238,10 @@ public class CatalogRow
         FuelType, (int)BurnLbsHr, (int)CruiseKts, (int)RangeNm, (int)MinRunwayFt, UnpavedOk != 0, (int)Price, (int)RentPerHour);
 
     public string PriceText => $"{Price:N0} cr";
-    public string RentText => $"{RentPerHour:N0}/h";
+    /// <summary>The career mode's cost factor (Casual 0.5), set by the app so the shown rent is what you pay.</summary>
+    public double CostFactor { get; set; } = 1;
+    public long EffectiveRent => (long)Math.Round(RentPerHour * CostFactor);
+    public string RentText => $"{EffectiveRent:N0}/h";
     public string SpecText => Seats > 1 || MaxPayloadLbs > 500
         ? $"{Seats} seats, {MaxPayloadLbs:N0} lb, {RangeNm:N0} nm, {CruiseKts} kt"
         : $"{MaxPayloadLbs:N0} lb, {RangeNm:N0} nm, {CruiseKts} kt";
@@ -263,7 +266,7 @@ public sealed class FleetRow : CatalogRow
     public int RepairCost => IsRented ? 0 : HangarRules.RepairCost(ToType(), ConditionPct);
     public int SaleValue => IsRented ? 0 : HangarRules.SaleValue(ToType(), ConditionPct);
 
-    public string OwnershipText => IsRented ? $"Rented, {RentPerHour:N0}/h"
+    public string OwnershipText => IsRented ? $"Rented, {EffectiveRent:N0}/h"
         : HasCrew ? $"Owned, {(FlyingFlag != 0 ? "flying" : "flown")} by {CrewName}" : "Owned";
     public string ConditionText => IsRented ? "\u2013" : $"{ConditionPct:F0} %{(Grounded ? " grounded" : ConditionPct < HangarRules.WarnBelowPct ? " worn" : "")}";
     public string ValueText => IsRented ? "\u2013" : $"{SaleValue:N0} cr";
