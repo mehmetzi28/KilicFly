@@ -100,4 +100,16 @@ public class ModeFinanceTests
         Assert.Equal(80, Scorer.Score(r, plan, 1000, 100).Score);
         Assert.Equal(100, Scorer.Score(r, plan, 1000, 100, GameModes.Casual.Rules).Score);
     }
+
+    [Fact]
+    public void Casual_scoring_is_forgiving()
+    {
+        var plan = new FlightPlan(new AirportRef("LTBA", 40.97, 28.81), new AirportRef("LTFM", 41.26, 28.72), 0, TimeSpan.Zero, TimeSpan.Zero);
+        var r = new FlightReport { LandingVsFpm = -650, MaxG = 2.8, Bounces = 2, OverspeedSeconds = 20 };
+        var normal = Scorer.Score(r, plan, 1000, 100);
+        var casual = Scorer.Score(r, plan, 1000, 100, GameModes.Casual.Rules);
+        Assert.True(casual.Score >= normal.Score + 25, $"{casual.Score} vs {normal.Score}");
+        Assert.True(casual.Payout > normal.Payout);
+        Assert.Equal(0, Scorer.Score(new FlightReport { LandingVsFpm = -300 }, plan, 1000, 100, GameModes.Casual.Rules).Lines.Sum(l => l.Points));
+    }
 }

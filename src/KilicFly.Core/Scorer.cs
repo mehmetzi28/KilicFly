@@ -28,13 +28,18 @@ public static class Scorer
     {
         rules ??= ScoringRules.Normal;
         var lines = new List<ScoreLine>();
-        void Add(string why, int pts) { if (pts != 0) lines.Add(new ScoreLine(why, pts)); }
+        void Add(string why, int pts)
+        {
+            if (pts < 0) pts = (int)Math.Round(pts * rules.PenaltyFactor);
+            if (pts != 0) lines.Add(new ScoreLine(why, pts));
+        }
 
         if (r.Crashed) return new ScoreResult(0, 0, 0, 100, [new("Aircraft crashed", -100)]);
         if (r.SlewOrTeleport) return new ScoreResult(0, 0, 0, 0, [new("Slew or teleport detected: flight void", -100)]);
 
         var vs = r.LandingVsFpm ?? 0;
-        Add($"Landing {vs:F0} fpm ({Classify(vs)})", Classify(vs) switch
+        var rated = vs * rules.LandingFactor;
+        Add($"Landing {vs:F0} fpm ({Classify(rated)})", Classify(rated) switch
         {
             LandingRating.Butter => +5,
             LandingRating.Smooth => 0,

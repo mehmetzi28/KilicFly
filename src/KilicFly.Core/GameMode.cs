@@ -3,7 +3,11 @@ namespace KilicFly.Core;
 public enum Difficulty { Casual, Normal, Realism }
 
 /// <summary>How strictly a flight is scored. Normal matches the original rules.</summary>
-public sealed record ScoringRules(double MaxSimRate, int SimRatePenalty, int FuelOffPenalty)
+/// <summary>
+/// How strictly a flight is scored. Normal matches the original rules. PenaltyFactor scales every deduction;
+/// LandingFactor scales the touchdown rate before it is rated (0.7 = a -300 fpm landing is rated like -210).
+/// </summary>
+public sealed record ScoringRules(double MaxSimRate, int SimRatePenalty, int FuelOffPenalty, double PenaltyFactor = 1, double LandingFactor = 1)
 {
     public static readonly ScoringRules Normal = new(4, 20, 0);
 }
@@ -18,9 +22,9 @@ public static class GameModes
 {
     public static readonly GameMode Casual = new(
         Difficulty.Casual, "Casual",
-        "Start with 100,000 cr. Jobs pay 25 % more, fuel and rent cost half, aircraft wear half as fast, no random failures, " +
+        "Start with 100,000 cr. Forgiving scoring (half penalties, gentler landing ratings). Jobs pay 25 % more, fuel and rent cost half, aircraft wear half as fast, no random failures, " +
         "50 % longer time limits, time acceleration allowed, cheap loans (0.5 % a week), and you can jump to any airport with your aircraft for free.",
-        100_000, 1.25, 0.5, 0.5, 0, 1.5, true, new ScoringRules(double.MaxValue, 0, 0));
+        100_000, 1.25, 0.5, 0.5, 0, 1.5, true, new ScoringRules(double.MaxValue, 0, 0, PenaltyFactor: 0.5, LandingFactor: 0.7));
 
     public static readonly GameMode Normal = new(
         Difficulty.Normal, "Normal",
