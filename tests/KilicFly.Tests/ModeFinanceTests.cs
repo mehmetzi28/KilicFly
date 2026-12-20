@@ -136,4 +136,23 @@ public class ModeFinanceTests
         Assert.True(c.ExecuteScalar<long>("SELECT COUNT(*) FROM aircraft") >= 300);
         Assert.Matches("^TC-[A-Z]{3}", hangar.Active(pilot)!.Registration);
     }
+
+    [Fact]
+    public void Interrupted_upgrade_can_run_again()
+    {
+        var (db, pilot) = NewCareer(GameModes.Normal);
+        using (var c = db.Open()) c.Execute("UPDATE schema_version SET version = 1"); // as if the version write never happened
+        db.EnsureCreated(); // repeats every step: columns that exist already must not fail
+        using var c2 = db.Open();
+        Assert.Equal(Database.SchemaVersion, c2.ExecuteScalar<long>("SELECT version FROM schema_version"));
+    }
+
+    [Fact]
+    public void Finance_weeks_count_this_week()
+    {
+        var (db, pilot) = NewCareer(GameModes.Normal);
+        var weeks = new FinanceRepository(db).Weeks(pilot, DateTime.UtcNow);
+        Assert.Equal(8, weeks.Count);
+        Assert.Equal(0, weeks[0].Income); // the starting grant is not income
+    }
 }

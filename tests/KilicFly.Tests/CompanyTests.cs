@@ -84,12 +84,15 @@ public class CompanyTests
         // Land it (and run a day of salary).
         var later = t0.AddDays(1);
         log = ops.Tick(pilot, later, new Random(2));
-        Assert.Contains(log, l => l.Contains("landed"));
-        var landed = Assert.Single(company.Recent(pilot));
-        Assert.Equal(flight.Arr, hangar.Fleet(pilot).Single().LocationIcao);
+        Assert.Contains(log, l => l.Contains("While KilicFly was closed"));
+        var landed = company.Recent(pilot);
+        Assert.True(landed.Count > 3, $"{landed.Count} flights"); // kept flying all day, not one leg
         Assert.True(hangar.Fleet(pilot).Single().ConditionPct < 100);
         var cash = db.GetPilot(pilot)!.Cash;
-        Assert.Equal(cashBefore - 1_500 + landed.Net, cash);              // a day's salary, the flight's net
+        Assert.Equal(cashBefore - 1_500 + landed.Sum(l => l.Net), cash); // a day's salary, every flight's net
+        var next = Assert.Single(company.Flying(pilot));
+        Assert.True(CompanyRepository.FromSql(next.EndUtc) > later);      // the leg in progress lands in the future
+        Assert.True(CompanyRepository.FromSql(next.StartUtc) <= later);
         Assert.True(new ReputationRepository(db).Get(pilot, "LTBA") != Reputation.Start);
         Assert.Contains(log, l => l.Contains("took off"));                  // and straight onto the next job
         Assert.NotNull(company.Fire(pilot, ai.Id));                        // not while flying

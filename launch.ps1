@@ -12,6 +12,8 @@ $appDir = Join-Path $home_ 'app'
 $exe = Join-Path $appDir 'KilicFly.exe'
 $log = Join-Path $env:LOCALAPPDATA 'KilicFly\update.log'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
+# Keep the log small: only the last 300 lines once it passes 200 KB.
+if ((Test-Path $log) -and (Get-Item $log).Length -gt 200KB) { Set-Content $log (Get-Content $log -Tail 300) }
 
 function Write-Log($m) { Add-Content -Path $log -Value "$(Get-Date -Format s)  $m"; if ($Interactive) { Write-Host $m } }
 
@@ -86,14 +88,14 @@ function Update-KilicFly {
         Write-Log "Updating from $root"
         if ((Invoke-Dotnet @('test', (Join-Path $root 'tests\KilicFly.Tests'), '--nologo', '-v', 'q') 'test' $form) -ne 0) {
             Write-Log 'Tests failed; keeping the previous version.'
-            if (Test-Path $exe) { Show-Message "The new KilicFly code didn't pass its tests, so the previous version starts instead.`nDetails: $log" 'Warning' }
+            Show-Message $(if (Test-Path $exe) { "The new KilicFly code didn't pass its tests, so the previous version starts instead.`nDetails: $log" } else { "The KilicFly code didn't pass its tests, so it can't start.`nDetails: $log" }) 'Warning'
             return
         }
         $staging = Join-Path $env:TEMP 'KilicFly-publish'
         if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
         if ((Invoke-Dotnet @('publish', (Join-Path $root 'src\KilicFly.App'), '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', $staging, '--nologo', '-v', 'q') 'publish' $form) -ne 0) {
             Write-Log 'Build failed; keeping the previous version.'
-            if (Test-Path $exe) { Show-Message "Updating KilicFly failed, so the previous version starts instead.`nDetails: $log" 'Warning' }
+            Show-Message $(if (Test-Path $exe) { "Updating KilicFly failed, so the previous version starts instead.`nDetails: $log" } else { "Building KilicFly failed, so it can't start.`nDetails: $log" }) 'Warning'
             return
         }
         # The SimConnect wrapper needs the native DLL beside the exe.
@@ -105,9 +107,22 @@ function Update-KilicFly {
         foreach ($csv in 'airports.csv', 'runways.csv', 'navaids.csv') {
             if (Test-Path (Join-Path $root $csv)) { Copy-Item (Join-Path $root $csv) $staging }
         }
-        if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
-        Move-Item $staging $appDir
+        # Swap the folders so a locked file can't leave you without any app: the old one comes back on failure.
+        $old = "$appDir.old"
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path $appDir) { Rename-Item $appDir $old }
+        try { Move-Item $staging $appDir }
+        catch {
+            if ((Test-Path $old) -and -not (Test-Path $appDir)) { Rename-Item $old $appDir }
+            throw
+        }
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
         Set-Content -Path $stampFile -Value $stamp
+        # The launcher updates itself too; the new copy is used from the next start.
+        $newLauncher = Join-Path $root 'launch.ps1'
+        if ((Test-Path $newLauncher) -and ((Get-FileHash $newLauncher).Hash -ne (Get-FileHash $PSCommandPath).Hash)) {
+            Copy-Item $newLauncher $PSCommandPath -Force
+        }
         Write-Log 'Updated.'
     }
     finally {

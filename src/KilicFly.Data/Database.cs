@@ -62,6 +62,16 @@ public sealed class Database
         tx.Commit();
     }
 
+    /// <summary>
+    /// ALTER TABLE ADD COLUMN that can run twice: if an upgrade stopped half way (the app was closed or crashed),
+    /// the version number wasn't written and the next start repeats the steps.
+    /// </summary>
+    private static void AddColumn(SqliteConnection c, string table, string column, string definition, SqliteTransaction? tx = null)
+    {
+        if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @column", new { column }, tx) == 0)
+            c.Execute($"ALTER TABLE {table} ADD COLUMN {column} {definition}", transaction: tx);
+    }
+
     private static void Migrate(SqliteConnection c, long current)
     {
         if (current < 1)
@@ -73,14 +83,14 @@ public sealed class Database
         if (current < 2)
         {
             // v2: medical and VIP jobs carry a time limit that starts when the flight starts.
-            c.Execute("ALTER TABLE jobs ADD COLUMN time_limit_min INTEGER");
+            AddColumn(c, "jobs", "time_limit_min", "INTEGER");
         }
         if (current < 3)
         {
             // v3: hangar. Remember the aircraft in use (the catalog itself is synced on every start), and bring license
             // ranks inside the seven ranks that exist.
             using var tx = c.BeginTransaction();
-            c.Execute("ALTER TABLE pilots ADD COLUMN active_aircraft_id INTEGER REFERENCES aircraft(id)", transaction: tx);
+            AddColumn(c, "pilots", "active_aircraft_id", "INTEGER REFERENCES aircraft(id)", tx);
             c.Execute(
                 """
                 UPDATE licenses SET min_rank = CASE code WHEN 'SEP' THEN 1 WHEN 'MEP' THEN 2 WHEN 'TP' THEN 4
@@ -206,7 +216,7 @@ public sealed class Database
         {
             // v9: career difficulty per pilot. Mehmet asked (20 Dec 2026) to start over with the new modes,
             // so an existing career is backed up next to the database and wiped once, here.
-            c.Execute("ALTER TABLE pilots ADD COLUMN mode TEXT NOT NULL DEFAULT 'Normal'");
+            AddColumn(c, "pilots", "mode", "TEXT NOT NULL DEFAULT 'Normal'");
             if (current >= 1 && c.ExecuteScalar<long>("SELECT COUNT(*) FROM pilots") > 0)
                 ResetCareer(c, BackupPathFor(c.DataSource, "before-modes"));
         }

@@ -12,7 +12,8 @@ public sealed class FinanceRepository(Database db)
     /// <summary>Income, costs and profit for each of the last <paramref name="weeks"/> weeks (Monday to Sunday, newest first).</summary>
     public IReadOnlyList<WeekRow> Weeks(long pilotId, DateTime nowUtc, int weeks = 8)
     {
-        var today = nowUtc.Date;
+        // Weeks start on Monday at midnight local time; the ledger is stored in UTC.
+        var today = nowUtc.ToLocalTime().Date;
         var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
         using var c = db.Open();
         var rows = new List<WeekRow>();
@@ -20,12 +21,14 @@ public sealed class FinanceRepository(Database db)
         {
             var from = monday.AddDays(-7 * i);
             var to = from.AddDays(7);
+            var fromUtc = DateTime.SpecifyKind(from, DateTimeKind.Local).ToUniversalTime();
+            var toUtc = DateTime.SpecifyKind(to, DateTimeKind.Local).ToUniversalTime();
             var r = c.QuerySingle<WeekRow>(
                 """
                 SELECT COALESCE(SUM(CASE WHEN amount > 0 AND kind NOT IN ('grant','loan') THEN amount END), 0) AS Income,
                        COALESCE(-SUM(CASE WHEN amount < 0 THEN amount END), 0) AS Costs
                 FROM transactions WHERE pilot_id = @pilotId AND t_utc >= @from AND t_utc < @to
-                """, new { pilotId, from = from.ToString(TimeFormat), to = to.ToString(TimeFormat) });
+                """, new { pilotId, from = fromUtc.ToString(TimeFormat), to = toUtc.ToString(TimeFormat) });
             r.Week = i == 0 ? "This week" : i == 1 ? "Last week" : $"Week of {from:d MMM}";
             rows.Add(r);
         }

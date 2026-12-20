@@ -41,7 +41,14 @@ public sealed record Metar(
 /// <summary>Parses raw METARs and turns weather into job pay and crosswind warnings.</summary>
 public static partial class Metars
 {
+    /// <summary>Decodes one METAR; null when it isn't one. Never throws: a garbled report must not break the job board.</summary>
     public static Metar? Parse(string raw)
+    {
+        try { return ParseCore(raw); }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException) { return null; }
+    }
+
+    private static Metar? ParseCore(string raw)
     {
         var tokens = raw.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
         while (tokens.Count > 0 && tokens[0] is "METAR" or "SPECI" or "COR" or "AUTO") tokens.RemoveAt(0);
@@ -187,7 +194,8 @@ public static partial class Metars
         if (s.Contains('/'))
         {
             var p = s.Split('/');
-            return double.Parse(p[0], CultureInfo.InvariantCulture) / double.Parse(p[1], CultureInfo.InvariantCulture);
+            return p.Length == 2 && double.TryParse(p[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var n) &&
+                   double.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d > 0 ? n / d : 10;
         }
         return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 10;
     }

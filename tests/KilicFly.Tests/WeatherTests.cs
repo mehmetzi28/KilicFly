@@ -5,6 +5,16 @@ namespace KilicFly.Tests;
 
 public class WeatherTests
 {
+    [Theory]
+    [InlineData("KJFK 201251Z 31012KT 1/0SM OVC004 M02/M04 A2992")]
+    [InlineData("KJFK 201251Z 31012KT /SM BKN")]
+    [InlineData("KJFK 991251Z 99999KT")]
+    public void Garbled_metars_never_throw(string raw)
+    {
+        var m = Metars.Parse(raw);
+        Assert.Equal("KJFK", m?.Icao ?? "KJFK");
+    }
+
     [Fact]
     public void Parses_an_icao_metar()
     {
