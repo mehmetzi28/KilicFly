@@ -155,4 +155,14 @@ public class ModeFinanceTests
         Assert.Equal(8, weeks.Count);
         Assert.Equal(0, weeks[0].Income); // the starting grant is not income
     }
+
+    [Fact]
+    public void Extra_payload_is_not_penalised_but_missing_payload_is()
+    {
+        var plan = new FlightPlan(new AirportRef("LTBA", 41, 29), new AirportRef("LTBU", 41.1, 27.9), 1_000, TimeSpan.Zero, TimeSpan.Zero);
+        int Score(double lbs) => Scorer.Score(new FlightReport { LandingVsFpm = -150, PayloadAtBlockOffLbs = lbs }, plan, 1000, 100).Score;
+        Assert.Equal(100, Score(1_000));
+        Assert.Equal(100, Score(1_600)); // more than the job needs
+        Assert.Equal(85, Score(700));    // 30 % left behind
+    }
 }
