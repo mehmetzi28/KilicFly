@@ -185,7 +185,9 @@ public sealed class JobRow
     public string LoadText => Pax > 0 ? $"{Pax} pax ({PayloadLbs:N0} lb)" : $"{PayloadLbs:N0} lb";
     public string DistanceText => $"{DistanceNm:F0} nm";
     public string RewardText => $"{Reward:N0} cr";
-    public string LimitText => TimeLimitMin is { } m ? $"{m / 60}:{m % 60:00}" : "";
+    /// <summary>The career mode's deadline factor (Casual gives 50 % longer), so the board shows the real limit.</summary>
+    public double DeadlineFactor { get; set; } = 1;
+    public string LimitText => TimeLimitMin is { } m && (long)Math.Round(m * DeadlineFactor) is var t ? $"{t / 60}:{t % 60:00}" : "";
     public string ExpiresText => DateTime.TryParse(ExpiresUtc, CultureInfo.InvariantCulture,
         DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var e)
         ? FormatLeft(e - DateTime.UtcNow) : "";

@@ -17,6 +17,7 @@ public sealed class CompanyOperations(Database db)
     {
         var log = new List<string>();
         if (_company.Get(pilotId) is null) return log;
+        var mode = db.GetPilot(pilotId)?.GameMode ?? GameModes.Normal;
 
         var salaries = _company.PaySalaries(pilotId, nowUtc);
         if (salaries > 0 && db.GetPilot(pilotId) is { Cash: < 0 })
@@ -28,7 +29,9 @@ public sealed class CompanyOperations(Database db)
             if (!types.TryGetValue(f.TypeId, out var type)) continue;
             var hours = (CompanyRepository.FromSql(f.EndUtc) - CompanyRepository.FromSql(f.StartUtc)).TotalHours;
             var fuelFactor = MarketEvents.FuelPriceFactor(f.Dep, DateOnly.FromDateTime(CompanyRepository.FromSql(f.StartUtc)));
-            var r = Company.Fly(rng, (int)f.Skill, f.ConditionPct, (int)f.Reward, type, hours, fuelFactor);
+            // The career mode applies to the company too: cheaper fuel and slower wear in Casual, faster wear in Realism.
+            var r = Company.Fly(rng, (int)f.Skill, f.ConditionPct, (int)f.Reward, type, hours, fuelFactor * mode.CostFactor);
+            r = r with { ConditionLoss = Math.Round(r.ConditionLoss * mode.WearFactor, 2) };
             _company.Complete(pilotId, f, r);
             var change = Reputation.Change(true, r.Score, late: false, hardLanding: r.Incident is not null, aborted: false);
             _reputation.Apply(pilotId, f.Dep, change, delivered: true);
@@ -46,7 +49,7 @@ public sealed class CompanyOperations(Database db)
 
             var type = aircraft.ToType();
             var rep = _reputation.Get(pilotId, origin.Icao);
-            _jobs.EnsureBoard(origin, type.AsClass(), rank, Reputation.BoardSize(rep), rng, Reputation.PayMultiplier(rep), replaceMismatched: false);
+            _jobs.EnsureBoard(origin, type.AsClass(), rank, Reputation.BoardSize(rep), rng, Reputation.PayMultiplier(rep) * mode.PayFactor, replaceMismatched: false);
             var job = _jobs.Board(origin.Icao)
                 .Where(j => j.TimeLimitMin is null) // AI pilots leave deadline work to you
                 .Where(j => HangarRules.JobProblem(type, (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) is null)

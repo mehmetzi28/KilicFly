@@ -95,6 +95,16 @@ public class FlightTrackerTests
     }
 
     [Fact]
+    public void Moving_the_aircraft_before_block_off_is_not_a_teleport()
+    {
+        var (sim, _, _) = Setup(Plan());
+        sim.Lat += 1.0; sim.Run(1);   // started the flight somewhere else
+        sim.Lat -= 1.0; sim.Run(5);   // then moved to the departure gate in the sim
+        Assert.False(sim.Tracker.Report.SlewOrTeleport);
+        Assert.Equal(FlightPhase.Boarding, sim.Tracker.Phase);
+    }
+
+    [Fact]
     public void Teleport_voids_the_flight()
     {
         var (sim, _, _) = Setup(Plan());

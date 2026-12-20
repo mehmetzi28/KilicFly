@@ -112,4 +112,28 @@ public class ModeFinanceTests
         Assert.True(casual.Payout > normal.Payout);
         Assert.Equal(0, Scorer.Score(new FlightReport { LandingVsFpm = -300 }, plan, 1000, 100, GameModes.Casual.Rules).Lines.Sum(l => l.Points));
     }
+
+    [Fact]
+    public void Board_shows_the_mode_time_limit_and_rent()
+    {
+        var job = new JobRow { TimeLimitMin = 60 };
+        Assert.Equal("1:00", job.LimitText);
+        job.DeadlineFactor = GameModes.Casual.DeadlineFactor;
+        Assert.Equal("1:30", job.LimitText);
+        var c172 = new CatalogRow { RentPerHour = 900, CostFactor = GameModes.Casual.CostFactor };
+        Assert.Equal(450, c172.EffectiveRent);
+    }
+
+    [Fact]
+    public void Registrations_never_run_out()
+    {
+        var (db, pilot) = NewCareer(GameModes.Casual);
+        var hangar = new HangarRepository(db);
+        var c172 = hangar.Catalog().First(t => t.IcaoType == "C172");
+        for (var i = 0; i < 300; i++) Assert.Null(hangar.Rent(pilot, c172.Id)); // each rental returns the last one
+        using var c = db.Open();
+        Assert.Equal(c.ExecuteScalar<long>("SELECT COUNT(*) FROM aircraft"), c.ExecuteScalar<long>("SELECT COUNT(DISTINCT registration) FROM aircraft"));
+        Assert.True(c.ExecuteScalar<long>("SELECT COUNT(*) FROM aircraft") >= 300);
+        Assert.Matches("^TC-[A-Z]{3}", hangar.Active(pilot)!.Registration);
+    }
 }

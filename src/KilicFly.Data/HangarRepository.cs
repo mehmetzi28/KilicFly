@@ -186,9 +186,16 @@ public sealed class HangarRepository(Database db)
 
     private static long InsertAircraft(SqliteConnection c, SqliteTransaction tx, long pilotId, CatalogRow t, string ownership, string icao)
     {
+        // Returned rentals keep their row, so registrations get used up: three letters (17,576), then a number.
         string reg;
-        do reg = $"TC-K{(char)('A' + Random.Shared.Next(26))}{(char)('A' + Random.Shared.Next(26))}";
+        var tries = 0;
+        do
+        {
+            reg = $"TC-{Letter()}{Letter()}{Letter()}";
+            if (++tries > 200) reg += Random.Shared.Next(10, 100);
+        }
         while (c.ExecuteScalar<long>("SELECT COUNT(*) FROM aircraft WHERE registration = @reg", new { reg }, tx) > 0);
+        static char Letter() => (char)('A' + Random.Shared.Next(26));
 
         return c.ExecuteScalar<long>(
             """

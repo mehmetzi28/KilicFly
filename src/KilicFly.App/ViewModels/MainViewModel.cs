@@ -295,6 +295,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Jobs.Clear();
         foreach (var j in _jobs.Board(origin.Icao))
         {
+            j.DeadlineFactor = _mode.DeadlineFactor;
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
             Jobs.Add(j);
         }
@@ -613,7 +614,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (string.IsNullOrWhiteSpace(SimBriefUser)) { AddLog("Type your SimBrief username (or pilot ID) first."); return; }
         try
         {
-            var plan = SimBrief.Parse(await Http.GetStringAsync(SimBrief.LatestPlanUrl(SimBriefUser)));
+            using var response = await Http.GetAsync(SimBrief.LatestPlanUrl(SimBriefUser.Trim()));
+            var body = await response.Content.ReadAsStringAsync();
+            SimBriefPlan plan;
+            try { plan = SimBrief.Parse(body); }
+            catch (System.Text.Json.JsonException)
+            {
+                throw new FormatException(response.IsSuccessStatusCode
+                    ? "SimBrief sent something KilicFly couldn't read."
+                    : $"SimBrief answered {(int)response.StatusCode}. Check the username or pilot ID.");
+            }
             _simBrief = plan;
             _simBriefPln = null;
             if (plan.PlnUrl is { } url)
@@ -638,9 +648,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 AddLog($"\u26a0 The plan is for a {plan.AircraftIcao}, but your active aircraft is a {t.IcaoType}.");
         }
         catch (FormatException ex) { AddLog($"SimBrief: {ex.Message}"); }
-        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
         {
             AddLog($"Couldn't reach SimBrief: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AddLog($"Couldn't save the SimBrief plan file: {ex.Message}");
         }
     }
 
@@ -762,10 +776,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var type = _activeAircraft?.ToType();
         var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon));
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KilicFly", "Flight Plans");
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, plan.FileName);
-        await File.WriteAllTextAsync(path, FlightPlanner.ToPln(plan), new System.Text.UTF8Encoding(false));
+        string path;
+        try
+        {
+            path = Path.Combine(PlansFolder(), plan.FileName);
+            await File.WriteAllTextAsync(path, FlightPlanner.ToPln(plan), new System.Text.UTF8Encoding(false));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            AddLog($"Couldn't save the flight plan: {ex.Message}");
+            return;
+        }
 
         MapView.ShowPlan(plan.Waypoints.Select(w => (new MapPoint(w.Lat, w.Lon), w.Ident)).ToList());
         MapTitle = $"Plan: {plan.Summary}";
@@ -830,7 +851,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void RentAircraft(object? row)
     {
         if (row is not CatalogRow t) return;
-        HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.RentPerHour * _mode.CostFactor:N0} cr per block hour plus fuel.");
+        HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.EffectiveRent:N0} cr per block hour plus fuel.");
     }
 
     [RelayCommand(CanExecute = nameof(CanUseHangar))]
@@ -1117,7 +1138,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             $"Block {r.BlockMinutes:F0} min, air {r.AirMinutes:F0} min, {r.DistanceFlownNm:F0} nm, fuel used {r.FuelUsedLbs:F0} lb",
         };
         if (r.LandingVsFpm is { } vs)
-            lines.Add($"Landing {vs:F0} fpm ({Scorer.Classify(vs)}{(r.SimTouchdownFpm is { } sv ? $", sim says {sv:F0}" : "")}), {r.LandingG:F2} G, {r.Bounces} bounce(s)");
+            lines.Add($"Landing {vs:F0} fpm ({Scorer.Classify(vs * _mode.Rules.LandingFactor)}{(r.SimTouchdownFpm is { } sv ? $", sim says {sv:F0}" : "")}), {r.LandingG:F2} G, {r.Bounces} bounce(s)");
         lines.AddRange(s.Lines.Select(l => $"{l.Points,4:+0;-0}  {l.Reason}"));
         if (standingLine is not null) lines.Add(standingLine);
         if (o.Failure is { } fail) lines.Add($"Failure in flight: {fail.Name}");
@@ -1165,7 +1186,7 @@ public sealed class AchievementView(Achievement a, CareerStats stats, string? un
     public string Title => a.Title;
     public string Description => a.Description;
     public bool Unlocked => unlockedUtc is not null;
-    public double Percent => Unlocked ? 100 : 100 * a.Progress(stats) / a.Target;
+    public double Percent => Unlocked ? 100 : Math.Clamp(100 * a.Progress(stats) / a.Target, 0, 100);
     public int RewardCr => a.RewardCr;
     public string RewardText => $"{a.RewardCr:N0} cr \u00b7 {a.RewardXp:N0} XP";
     public string ProgressText => Unlocked ? "Done" : $"{a.Progress(stats):N0} / {a.Target:N0}";

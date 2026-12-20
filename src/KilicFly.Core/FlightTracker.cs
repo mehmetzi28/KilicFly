@@ -112,7 +112,8 @@ public sealed class FlightTracker
             var nm = Geo.DistanceNm(prev.Lat, prev.Lon, t.Lat, t.Lon);
             var impliedKts = nm / dt.TotalHours;
             var plausibleKts = Math.Max(_rules.TeleportKts, t.GroundSpeedKts * Math.Max(1, t.SimRate) * 2);
-            if (nm > 0.5 && impliedKts > plausibleKts && !Report.SlewOrTeleport)
+            // Repositioning before block-off (moving to the gate, or to the airport you jumped to) is fine.
+            if (nm > 0.5 && impliedKts > plausibleKts && !Report.SlewOrTeleport && Phase >= FlightPhase.TaxiOut)
             {
                 Report.SlewOrTeleport = true;
                 Log(t.TimeUtc, "penalty", $"Position jumped {nm:F1} nm in {dt.TotalSeconds:F1} s (slew or teleport)");
