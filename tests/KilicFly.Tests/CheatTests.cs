@@ -29,7 +29,7 @@ public class CheatTests
         Assert.Equal(0, db.GetPilot(pilot)!.TotalHours);
 
         using (var c = db.Open())
-            Assert.Equal([0.0, 19, 56, 150, 375], c.Query<double>("SELECT min_hours FROM licenses ORDER BY min_hours"));
+            Assert.Equal([0.0, 20, 50, 150, 375], c.Query<double>("SELECT min_hours FROM licenses ORDER BY min_hours"));
 
         Assert.True(cheats.NextRank(pilot));
         Assert.Equal(2, Ranks.For(db.GetPilot(pilot)!.Xp).Number);

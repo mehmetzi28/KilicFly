@@ -197,7 +197,7 @@ CREATE INDEX IF NOT EXISTS ix_tx_pilot ON transactions(pilot_id, t_utc DESC);
 -- ---------- Seed ----------
 INSERT OR IGNORE INTO licenses(code, name, min_rank, cost, min_hours) VALUES
   ('SEP','Single-Engine Piston', 1,      0,   0),
-  ('MEP','Multi-Engine Piston',  3,  15000,  19),
-  ('TP', 'Turboprop',            5,  60000,  56),
+  ('MEP','Multi-Engine Piston',  3,  15000,  20),
+  ('TP', 'Turboprop',            5,  60000,  50),
   ('RJ', 'Regional Jet',         8, 250000, 150),
   ('AL', 'Airliner',            12, 750000, 375);

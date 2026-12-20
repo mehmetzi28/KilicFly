@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
 
     public Database(string? path = null)
     {
@@ -244,10 +244,10 @@ public sealed class Database
             AddColumn(c, "jobs", "flight_id", "INTEGER REFERENCES flight_logs(id)");
             c.Execute("UPDATE jobs SET flight_id = (SELECT f.id FROM flight_logs f WHERE f.job_id = jobs.id) WHERE flight_id IS NULL");
         }
-        if (current < 12)
+        if (current < 13)
         {
-            // v12: license hour requirements cut by 25 % in every mode (Mehmet, 20 Dec 2026): 25/75/200/500 h -> 19/56/150/375 h.
-            c.Execute("UPDATE licenses SET min_hours = CASE code WHEN 'MEP' THEN 19 WHEN 'TP' THEN 56 WHEN 'RJ' THEN 150 WHEN 'AL' THEN 375 ELSE min_hours END");
+            // v12/v13: license hours lowered in every mode (Mehmet, 20 Dec 2026): 25/75/200/500 h -> 20/50/150/375 h.
+            c.Execute("UPDATE licenses SET min_hours = CASE code WHEN 'MEP' THEN 20 WHEN 'TP' THEN 50 WHEN 'RJ' THEN 150 WHEN 'AL' THEN 375 ELSE min_hours END");
         }
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }
