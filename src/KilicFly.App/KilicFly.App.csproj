@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Mapsui.Wpf pulls in SkiaSharp/OpenTK WPF packages that only list .NET Framework; they work on .NET 10. -->
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>KilicFly</AssemblyName>
+    <RootNamespace>KilicFly.App</RootNamespace>
+    <ApplicationIcon>Assets\kilicfly.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.*" />
+    <PackageReference Include="Mapsui.Wpf" Version="5.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\kilicfly.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\KilicFly.Core\KilicFly.Core.csproj" />
+    <ProjectReference Include="..\KilicFly.Data\KilicFly.Data.csproj" />
+    <ProjectReference Include="..\KilicFly.Sim\KilicFly.Sim.csproj" />
+  </ItemGroup>
+</Project>

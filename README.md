@@ -1,0 +1,60 @@
+# KilicFly
+
+A career mode for Microsoft Flight Simulator 2020 and 2024: jobs, money, hangar and logbook,
+scored from live SimConnect telemetry. This is the starter: the SimConnect link, the flight
+state machine, the scoring rules and the SQLite database, driven by a console probe.
+
+## Layout
+
+| Project | What it is | Depends on |
+| --- | --- | --- |
+| `src/KilicFly.Core` | Telemetry model, `FlightTracker` state machine, `Scorer`, geo math. No Windows deps. | nothing |
+| `src/KilicFly.Data` | SQLite schema (`Schema.sql`), `Database`, `AirportImporter` (OurAirports), `FlightLogRepository` | Core, Microsoft.Data.Sqlite, Dapper |
+| `src/KilicFly.Sim` | `SimConnectClient`: connects, auto-reconnects, streams `Telemetry` every sim frame | Core, MSFS SDK |
+| `src/KilicFly.App` | Desktop app (WPF): pilot card, new flight, live flight panel, result sheet, logbook | all of the above |
+| `src/KilicFly.Probe` | Console app: live telemetry, CSV import, track and score a flight | all of the above |
+| `tests/KilicFly.Tests` | 15 tests: full flight, hard landing, bounce, diversion, teleport, rejected takeoff, import | Core, Data |
+
+
+## Setup (once)
+
+1. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (x64) and Visual Studio 2022/2026 or Rider.
+2. Install the MSFS SDK: in MSFS, Options > General > Developers > Developer Mode on, then
+   Help > SDK Installer. The installer sets `MSFS2024_SDK` (2024) or `MSFS_SDK` (2020).
+   Open a **new** terminal afterwards so the variable is visible.
+   - If your SDK is elsewhere: `dotnet build -p:SimConnectSdkRoot="D:\MSFS 2024 SDK"`
+3. The build copies `SimConnect.dll` (native) next to the exe. The app must run as x64.
+
+## Run
+
+```powershell
+cd KilicFly
+dotnet test tests/KilicFly.Tests                         # logic tests, no sim needed
+
+# 1. Load airports + runways (the two OurAirports CSVs in this folder) into %LOCALAPPDATA%\KilicFly\kilicfly.db
+dotnet run --project src/KilicFly.Probe -- import .
+
+# 2. Start MSFS, load a flight, then watch raw telemetry
+dotnet run --project src/KilicFly.Probe
+
+# 3. Track and score a real flight (optional 3rd arg: contracted payload in lbs)
+dotnet run --project src/KilicFly.Probe -- fly LTBA LTFM
+```
+
+Or use the desktop app instead of the console:
+
+```powershell
+dotnet run --project src/KilicFly.App
+```
+
+Type the departure and arrival ICAO, press **Start flight**, and follow the blue line under the phase name.
+
+For `fly`: spawn parked at the departure airport, set the parking brake and wait 60 s for
+boarding, then taxi, fly, land, park with the brake set and engines off, and wait 60 s for
+unloading. The probe prints each phase change, then the score sheet, and writes the flight
+to the logbook.
+
+## Tuning
+
+Every threshold (takeoff speed, airport radius, debounce times, bounce rules) is in
+`src/KilicFly.Core/FlightRules.cs`. Scoring bands and payout math are in `Scorer.cs`.

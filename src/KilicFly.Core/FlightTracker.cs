@@ -1,0 +1,405 @@
+namespace KilicFly.Core;
+
+/// <summary>
+/// Turns a stream of telemetry samples into flight phases and a <see cref="FlightReport"/>.
+/// Feed it every sample (ideally every sim frame) through <see cref="Update"/>. It has no
+/// SimConnect or UI dependency, so every rule can be unit-tested with synthetic samples.
+/// </summary>
+public sealed class FlightTracker
+{
+    private readonly FlightPlan _plan;
+    private readonly FlightRules _rules;
+
+    private Telemetry? _last;
+    private TimeSpan _boarded;
+    private TimeSpan _unloaded;
+    private bool _boardingComplete;
+    private DateTime? _liftoffCandidate;      // first airborne sample during the takeoff roll
+    private FlightPhase _airCandidate;        // debounced climb/cruise/descent switch
+    private DateTime _airCandidateSince;
+    private DateTime? _touchdownUtc;          // first contact of the current landing
+    private DateTime? _bounceLiftoffUtc;      // left the ground again during rollout
+    private double _simTouchdownMaxFps;
+    private DateTime _lastTrackPoint = DateTime.MinValue;
+    private bool _fuelWarned;
+    private double _gSmooth = 1.0;
+    private DateTime? _flippedSince;
+
+    public FlightTracker(FlightPlan plan, FlightRules? rules = null)
+    {
+        _plan = plan;
+        _rules = rules ?? new FlightRules();
+        Report.DepartureIcao = plan.Departure.Icao;
+        Report.PlannedArrivalIcao = plan.Arrival.Icao;
+    }
+
+    public FlightPhase Phase { get; private set; } = FlightPhase.Preflight;
+    public FlightReport Report { get; } = new();
+    public TimeSpan BoardingRemaining => _boardingComplete ? TimeSpan.Zero : _plan.BoardingTime - _boarded;
+    public TimeSpan UnloadingRemaining => _plan.UnloadingTime - _unloaded;
+
+    /// <summary>One line telling the player what the tracker is waiting for. Show it in the UI.</summary>
+    public string WaitingFor => Phase switch
+    {
+        FlightPhase.Preflight => $"Park at {_plan.Departure.Icao} and set the parking brake to start boarding",
+        FlightPhase.Boarding when !_boardingComplete => $"Boarding: {Fmt(BoardingRemaining)} left, stay parked",
+        FlightPhase.Boarding => "Boarding complete: release the brake and taxi",
+        FlightPhase.TaxiOut => "Taxi to the runway and take off",
+        FlightPhase.TakeoffRoll => "Taking off",
+        FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent => $"Fly to {_plan.Arrival.Icao}",
+        FlightPhase.Rollout => "Slow below 30 kt",
+        FlightPhase.TaxiIn => _last is { } l && l.AnyEngineRunning
+            ? "Park, set the parking brake and shut down all engines"
+            : "Stop and set the parking brake",
+        FlightPhase.Unloading => $"Unloading: {Fmt(UnloadingRemaining)} left, stay parked",
+        _ => Phase.ToString(),
+    };
+
+    private static string Fmt(TimeSpan t) => t < TimeSpan.Zero ? "0:00" : $"{(int)t.TotalMinutes}:{t.Seconds:00}";
+
+    public event Action<PhaseChange>? PhaseChanged;
+    public event Action<FlightEvent>? EventLogged;
+    public event Action<Telemetry>? TrackPoint;
+
+    public void Update(in Telemetry t)
+    {
+        if (Phase.IsFinal()) return;
+
+        var dt = _last is { } prev && t.TimeUtc > prev.TimeUtc ? t.TimeUtc - prev.TimeUtc : TimeSpan.Zero;
+        Monitor(t, dt);
+        if (Phase.IsFinal()) { _last = t; return; }
+
+        switch (Phase)
+        {
+            case FlightPhase.Preflight: Preflight(t); break;
+            case FlightPhase.Boarding: Boarding(t, dt); break;
+            case FlightPhase.TaxiOut: TaxiOut(t); break;
+            case FlightPhase.TakeoffRoll: TakeoffRoll(t); break;
+            case FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent: Airborne(t); break;
+            case FlightPhase.Rollout: Rollout(t); break;
+            case FlightPhase.TaxiIn: TaxiIn(t); break;
+            case FlightPhase.Unloading: Unloading(t, dt); break;
+        }
+
+        _last = t;
+    }
+
+    /// <summary>Call when the sim raises its "Crashed" system event.</summary>
+    public void OnCrash(DateTime utc)
+    {
+        if (Phase.IsFinal()) return;
+        Report.Crashed = true;
+        Log(utc, "crash", "Aircraft crashed");
+        SetPhase(FlightPhase.Crashed, utc);
+    }
+
+    public void Abort(DateTime utc, string reason)
+    {
+        if (Phase.IsFinal()) return;
+        Log(utc, "abort", reason);
+        SetPhase(FlightPhase.Aborted, utc);
+    }
+
+    // ---------------- continuous monitoring (every phase) ----------------
+
+    private void Monitor(in Telemetry t, TimeSpan dt)
+    {
+        if (string.IsNullOrEmpty(Report.AircraftTitle)) Report.AircraftTitle = t.AircraftTitle;
+        Report.MaxSimRate = Math.Max(Report.MaxSimRate, t.SimRate);
+
+        if (_last is { } prev && dt > TimeSpan.Zero)
+        {
+            var nm = Geo.DistanceNm(prev.Lat, prev.Lon, t.Lat, t.Lon);
+            var impliedKts = nm / dt.TotalHours;
+            var plausibleKts = Math.Max(_rules.TeleportKts, t.GroundSpeedKts * Math.Max(1, t.SimRate) * 2);
+            if (nm > 0.5 && impliedKts > plausibleKts && !Report.SlewOrTeleport)
+            {
+                Report.SlewOrTeleport = true;
+                Log(t.TimeUtc, "penalty", $"Position jumped {nm:F1} nm in {dt.TotalSeconds:F1} s (slew or teleport)");
+            }
+
+            if (Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn)
+                Report.DistanceFlownNm += nm;
+
+            if (Phase.IsAirborne() || Phase is FlightPhase.TakeoffRoll or FlightPhase.Rollout)
+            {
+                if (t.Overspeed) Report.OverspeedSeconds += dt.TotalSeconds;
+                if (t.StallWarning && !t.OnGround) Report.StallSeconds += dt.TotalSeconds;
+                // Score sustained load only, in the air: single-frame G spikes (runway bumps, gear contact,
+                // sim glitches) are filtered by a ~0.3 s exponential average. Landing G is measured separately.
+                var a = 1 - Math.Exp(-dt.TotalSeconds / 0.3);
+                _gSmooth += (t.GForce - _gSmooth) * a;
+                if (!t.OnGround)
+                {
+                    Report.MaxG = Math.Max(Report.MaxG, _gSmooth);
+                    Report.MinG = Math.Min(Report.MinG, _gSmooth);
+                }
+            }
+        }
+
+        // An aircraft lying on its side or upside down has crashed, even when the sim's crash
+        // detection is off and no "Crashed" event comes. Ground-only, so aerobatics don't count.
+        var flipped = t.OnGround && (Math.Abs(t.BankDeg) > _rules.FlippedBankDeg || Math.Abs(t.PitchDeg) > _rules.FlippedPitchDeg);
+        if (!flipped) _flippedSince = null;
+        else if ((_flippedSince ??= t.TimeUtc) <= t.TimeUtc - _rules.FlippedConfirm && Phase is not FlightPhase.Preflight)
+        {
+            Report.Crashed = true;
+            Log(t.TimeUtc, "crash", $"Aircraft flipped over (bank {t.BankDeg:F0}\u00b0, pitch {t.PitchDeg:F0}\u00b0)");
+            SetPhase(FlightPhase.Crashed, t.TimeUtc);
+            return;
+        }
+
+        if (Phase is not FlightPhase.Preflight and not FlightPhase.Boarding &&
+            t.TimeUtc - _lastTrackPoint >= _rules.TrackInterval)
+        {
+            _lastTrackPoint = t.TimeUtc;
+            TrackPoint?.Invoke(t);
+        }
+    }
+
+    // ---------------- phase handlers ----------------
+
+    private void Preflight(in Telemetry t)
+    {
+        if (t.OnGround && t.GroundSpeedKts < _rules.StationaryKts && t.ParkingBrake && At(_plan.Departure, t))
+        {
+            Log(t.TimeUtc, "boarding", $"Boarding started at {_plan.Departure.Icao}");
+            SetPhase(FlightPhase.Boarding, t.TimeUtc);
+        }
+    }
+
+    private void Boarding(in Telemetry t, TimeSpan dt)
+    {
+        if (!t.OnGround || !At(_plan.Departure, t))
+        {
+            SetPhase(FlightPhase.Preflight, t.TimeUtc); // moved away (or teleported): start over
+            return;
+        }
+
+        // Loading progresses while the aircraft stands still. The brake was needed to start boarding,
+        // but releasing it afterwards (chocks in, as many airliner procedures do) does not pause it.
+        if (t.GroundSpeedKts < _rules.StationaryKts)
+            _boarded += dt;
+
+        if (!_boardingComplete && _boarded >= _plan.BoardingTime)
+        {
+            _boardingComplete = true;
+            Log(t.TimeUtc, "boarding", "Boarding complete, cleared to taxi");
+        }
+
+        if (!t.ParkingBrake && t.GroundSpeedKts > _rules.TaxiStartKts)
+        {
+            if (!_boardingComplete)
+            {
+                Report.LeftBeforeBoardingComplete = true;
+                Log(t.TimeUtc, "penalty", "Taxied before boarding was complete");
+            }
+            Report.BlockOffUtc = t.TimeUtc;
+            Report.FuelAtBlockOffLbs = t.FuelLbs;
+            Report.PayloadAtBlockOffLbs = t.PayloadLbs;
+            SetPhase(FlightPhase.TaxiOut, t.TimeUtc);
+        }
+    }
+
+    private void TaxiOut(in Telemetry t)
+    {
+        // Light aircraft into a headwind can lift off below the takeoff-roll ground speed.
+        if (!t.OnGround || (t.GroundSpeedKts >= _rules.TakeoffRollKts && OnDepartureRunway(t)))
+            SetPhase(FlightPhase.TakeoffRoll, t.TimeUtc);
+    }
+
+    private void TakeoffRoll(in Telemetry t)
+    {
+        if (t.OnGround)
+        {
+            _liftoffCandidate = null; // a skip off the runway does not count as liftoff
+            if (t.GroundSpeedKts < _rules.RejectedTakeoffKts)
+            {
+                Log(t.TimeUtc, "rejected_takeoff", "Takeoff rejected");
+                SetPhase(FlightPhase.TaxiOut, t.TimeUtc);
+            }
+            return;
+        }
+
+        _liftoffCandidate ??= t.TimeUtc;
+        if (t.TimeUtc - _liftoffCandidate >= _rules.LiftoffConfirm && t.AltAglFt > _rules.LiftoffAglFt)
+        {
+            Report.TakeoffUtc ??= _liftoffCandidate;
+            Log(t.TimeUtc, "takeoff", $"Airborne from {_plan.Departure.Icao}");
+            _airCandidate = FlightPhase.Climb;
+            _airCandidateSince = t.TimeUtc;
+            SetPhase(FlightPhase.Climb, t.TimeUtc);
+        }
+    }
+
+    private void Airborne(in Telemetry t)
+    {
+        if (t.OnGround)
+        {
+            Touchdown(t);
+            return;
+        }
+
+        // Two minutes airborne with exactly the block-off fuel means the sim is not burning fuel.
+        if (!_fuelWarned && Report.TakeoffUtc is { } up && t.TimeUtc - up >= TimeSpan.FromMinutes(2) &&
+            Math.Abs(t.FuelLbs - Report.FuelAtBlockOffLbs) < 0.01)
+        {
+            _fuelWarned = true;
+            Log(t.TimeUtc, "warning", "No fuel burn detected: is fuel consumption (unlimited fuel) turned off in the sim's assistance settings?");
+        }
+
+        var wanted = t.VerticalSpeedFpm > _rules.ClimbFpm ? FlightPhase.Climb
+                   : t.VerticalSpeedFpm < -_rules.ClimbFpm ? FlightPhase.Descent
+                   : FlightPhase.Cruise;
+
+        if (wanted != _airCandidate)
+        {
+            _airCandidate = wanted;
+            _airCandidateSince = t.TimeUtc;
+        }
+        else if (wanted != Phase && t.TimeUtc - _airCandidateSince >= _rules.AirPhaseDebounce)
+        {
+            SetPhase(wanted, t.TimeUtc);
+        }
+    }
+
+    private void Touchdown(in Telemetry t)
+    {
+        // The last airborne sample is the descent rate at contact. At sim-frame rate it is ~16 ms old.
+        // Take the worse of it and the contact sample, because some aircraft report VS ~0 on the contact frame.
+        var lastAir = _last ?? t;
+        var vs = Math.Min(lastAir.VerticalSpeedFpm, t.VerticalSpeedFpm);
+
+        Report.LandingUtc = t.TimeUtc;
+        Report.LandingVsFpm = Math.Round(vs, 0);
+        Report.LandingG = t.GForce;
+        _touchdownUtc = t.TimeUtc;
+        _bounceLiftoffUtc = null;
+        _simTouchdownMaxFps = Math.Abs(t.TouchdownNormalVelocityFps);
+        Report.SimTouchdownFpm = null;
+
+        Log(t.TimeUtc, "touchdown", $"Touchdown at {vs:F0} fpm, {Scorer.Classify(vs)}");
+        SetPhase(FlightPhase.Rollout, t.TimeUtc);
+    }
+
+    private void Rollout(in Telemetry t)
+    {
+        var sinceTouchdown = t.TimeUtc - (_touchdownUtc ?? t.TimeUtc);
+
+        if (sinceTouchdown <= _rules.LandingGWindow)
+            Report.LandingG = Math.Max(Report.LandingG ?? t.GForce, t.GForce);
+
+        // The sim's own touchdown velocity is only meaningful right at contact: on the ground it keeps
+        // being refreshed by small gear contacts and decays to ~0. Keep the peak of the first second.
+        if (sinceTouchdown <= TimeSpan.FromSeconds(1))
+        {
+            _simTouchdownMaxFps = Math.Max(_simTouchdownMaxFps, Math.Abs(t.TouchdownNormalVelocityFps));
+            if (_simTouchdownMaxFps * 60 >= 1)
+                Report.SimTouchdownFpm = Math.Round(-_simTouchdownMaxFps * 60, 0);
+        }
+
+        if (!t.OnGround)
+        {
+            _bounceLiftoffUtc ??= t.TimeUtc;
+            if (t.AltAglFt > _rules.TouchAndGoAglFt)
+            {
+                Report.TouchAndGos++;
+                Log(t.TimeUtc, "touch_and_go", "Touch-and-go");
+                _airCandidate = FlightPhase.Climb;
+                _airCandidateSince = t.TimeUtc;
+                SetPhase(FlightPhase.Climb, t.TimeUtc);
+            }
+            return;
+        }
+
+        if (_bounceLiftoffUtc is { } up)
+        {
+            if (t.TimeUtc - up >= _rules.BounceMinAir)
+            {
+                Report.Bounces++;
+                Log(t.TimeUtc, "bounce", $"Bounce #{Report.Bounces}");
+            }
+            _bounceLiftoffUtc = null;
+        }
+
+        if (t.GroundSpeedKts < _rules.RolloutEndKts)
+            SetPhase(FlightPhase.TaxiIn, t.TimeUtc);
+    }
+
+    private void TaxiIn(in Telemetry t)
+    {
+        if (!t.OnGround && t.AltAglFt > _rules.TouchAndGoAglFt)
+        {
+            Log(t.TimeUtc, "departed_again", "Took off again after landing");
+            _airCandidate = FlightPhase.Climb;
+            _airCandidateSince = t.TimeUtc;
+            SetPhase(FlightPhase.Climb, t.TimeUtc);
+            return;
+        }
+
+        if (t.OnGround && t.GroundSpeedKts < _rules.StationaryKts && t.ParkingBrake && !t.AnyEngineRunning)
+        {
+            Report.BlockOnUtc = t.TimeUtc;
+            Report.FuelAtBlockOnLbs = t.FuelLbs;
+            if (At(_plan.Arrival, t))
+            {
+                Report.ActualArrivalIcao = _plan.Arrival.Icao;
+                Report.Diverted = false;
+            }
+            else
+            {
+                Report.ActualArrivalIcao = null; // resolved to the nearest airport by the caller (needs the DB)
+                Report.Diverted = true;
+                Log(t.TimeUtc, "diverted", $"Parked away from {_plan.Arrival.Icao}");
+            }
+            SetPhase(FlightPhase.Unloading, t.TimeUtc);
+        }
+    }
+
+    private void Unloading(in Telemetry t, TimeSpan dt)
+    {
+        if (t.GroundSpeedKts > _rules.TaxiStartKts)
+        {
+            _unloaded = TimeSpan.Zero;
+            SetPhase(FlightPhase.TaxiIn, t.TimeUtc);
+            return;
+        }
+
+        // Same rule as boarding: standing still is enough once unloading has started.
+        // (Requiring the brake here left flights stuck when the brake was released after shutdown.)
+        if (t.GroundSpeedKts < _rules.StationaryKts) _unloaded += dt;
+
+        if (_unloaded >= _plan.UnloadingTime)
+        {
+            Report.CompletedUtc = t.TimeUtc;
+            Log(t.TimeUtc, "completed", Report.Diverted ? "Flight ended at a diversion airport" : $"Arrived at {_plan.Arrival.Icao}");
+            SetPhase(FlightPhase.Completed, t.TimeUtc);
+        }
+    }
+
+    // ---------------- helpers ----------------
+
+    /// <summary>Fast taxiing is not a takeoff: when runway data exists, the roll must be on a runway.</summary>
+    private bool OnDepartureRunway(in Telemetry t)
+    {
+        var runways = _plan.DepartureRunways;
+        if (runways is null || runways.Count == 0) return true; // no data: fall back to speed only
+        foreach (var r in runways)
+            if (r.Contains(t.Lat, t.Lon, t.HeadingTrue)) return true;
+        return false;
+    }
+
+    private bool At(AirportRef apt, in Telemetry t) =>
+        Geo.DistanceNm(apt.Lat, apt.Lon, t.Lat, t.Lon) <= _rules.AirportRadiusNm;
+
+    private void SetPhase(FlightPhase next, DateTime utc)
+    {
+        if (next == Phase) return;
+        var from = Phase;
+        Phase = next;
+        PhaseChanged?.Invoke(new PhaseChange(from, next, utc));
+    }
+
+    private void Log(DateTime utc, string kind, string detail) =>
+        EventLogged?.Invoke(new FlightEvent(utc, kind, detail));
+}

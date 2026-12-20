@@ -1,0 +1,392 @@
+using System.Reflection;
+using Dapper;
+using KilicFly.Core;
+using Microsoft.Data.Sqlite;
+
+namespace KilicFly.Data;
+
+/// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
+public sealed class Database
+{
+    public const int SchemaVersion = 8;
+
+    public Database(string? path = null)
+    {
+        Path = path ?? DefaultPath();
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        ConnectionString = new SqliteConnectionStringBuilder { DataSource = Path, ForeignKeys = true }.ToString();
+    }
+
+    public string Path { get; }
+    public string ConnectionString { get; }
+
+    public static string DefaultPath() => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KilicFly", "kilicfly.db");
+
+    public SqliteConnection Open()
+    {
+        var c = new SqliteConnection(ConnectionString);
+        c.Open();
+        return c;
+    }
+
+    /// <summary>Creates tables and seed data if they do not exist. Safe to call on every start.</summary>
+    public void EnsureCreated()
+    {
+        using var c = Open();
+        c.Execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
+        var current = c.ExecuteScalar<long?>(
+            "SELECT version FROM schema_version LIMIT 1") ?? 0;
+        if (current < SchemaVersion) Migrate(c, current);
+        SyncCatalog(c);
+    }
+
+    /// <summary>Keeps the aircraft catalog in step with <see cref="HangarRules.Catalog"/>, so price changes reach old databases.</summary>
+    private static void SyncCatalog(SqliteConnection c)
+    {
+        using var tx = c.BeginTransaction();
+        foreach (var t in HangarRules.Catalog)
+            c.Execute(
+                """
+                INSERT INTO aircraft_types(id, name, icao_type, title_match, license_code, seats, empty_weight_lbs,
+                    mtow_lbs, max_payload_lbs, max_fuel_lbs, fuel_type, burn_lbs_hr, cruise_kts, range_nm, min_runway_ft,
+                    unpaved_ok, price, rent_per_hour, maint_per_hour)
+                VALUES (@Id, @Name, @IcaoType, @TitleMatch, @License, @Seats, 0, 0, @MaxPayloadLbs, @MaxFuelLbs, @FuelType,
+                    @BurnLbsHr, @CruiseKts, @RangeNm, @MinRunwayFt, @UnpavedOk, @Price, @RentPerHour, 0)
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, icao_type = excluded.icao_type, title_match = excluded.title_match,
+                    license_code = excluded.license_code, seats = excluded.seats, max_payload_lbs = excluded.max_payload_lbs,
+                    max_fuel_lbs = excluded.max_fuel_lbs, fuel_type = excluded.fuel_type, burn_lbs_hr = excluded.burn_lbs_hr,
+                    cruise_kts = excluded.cruise_kts, range_nm = excluded.range_nm, min_runway_ft = excluded.min_runway_ft,
+                    unpaved_ok = excluded.unpaved_ok, price = excluded.price, rent_per_hour = excluded.rent_per_hour
+                """, t, tx);
+        tx.Commit();
+    }
+
+    private static void Migrate(SqliteConnection c, long current)
+    {
+        if (current < 1)
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("KilicFly.Data.Schema.sql")!;
+            using var reader = new StreamReader(s);
+            c.Execute(reader.ReadToEnd());
+        }
+        if (current < 2)
+        {
+            // v2: medical and VIP jobs carry a time limit that starts when the flight starts.
+            c.Execute("ALTER TABLE jobs ADD COLUMN time_limit_min INTEGER");
+        }
+        if (current < 3)
+        {
+            // v3: hangar. Remember the aircraft in use (the catalog itself is synced on every start), and bring license
+            // ranks inside the seven ranks that exist.
+            using var tx = c.BeginTransaction();
+            c.Execute("ALTER TABLE pilots ADD COLUMN active_aircraft_id INTEGER REFERENCES aircraft(id)", transaction: tx);
+            c.Execute(
+                """
+                UPDATE licenses SET min_rank = CASE code WHEN 'SEP' THEN 1 WHEN 'MEP' THEN 2 WHEN 'TP' THEN 4
+                                                       WHEN 'RJ' THEN 5 WHEN 'AL' THEN 6 ELSE min_rank END
+                """, transaction: tx);
+            tx.Commit();
+        }
+        if (current < 4)
+        {
+            // v4: standing with each airport's customers.
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS airport_reputation (
+                    pilot_id     INTEGER NOT NULL REFERENCES pilots(id) ON DELETE CASCADE,
+                    icao         TEXT NOT NULL,
+                    rep          REAL NOT NULL DEFAULT 50,
+                    jobs_done    INTEGER NOT NULL DEFAULT 0,
+                    jobs_failed  INTEGER NOT NULL DEFAULT 0,
+                    updated_utc  TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (pilot_id, icao)
+                )
+                """);
+        }
+        if (current < 5)
+        {
+            // v5: app settings (random failures and the like).
+            c.Execute("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+        }
+        if (current < 6)
+        {
+            // v6: company with AI pilots flying in real time.
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS companies (
+                    pilot_id     INTEGER PRIMARY KEY REFERENCES pilots(id) ON DELETE CASCADE,
+                    name         TEXT NOT NULL,
+                    founded_utc  TEXT NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE IF NOT EXISTS ai_pilots (
+                    id             INTEGER PRIMARY KEY,
+                    pilot_id       INTEGER NOT NULL REFERENCES pilots(id) ON DELETE CASCADE,
+                    name           TEXT NOT NULL,
+                    skill          INTEGER NOT NULL,
+                    license        TEXT NOT NULL,
+                    salary_per_day INTEGER NOT NULL,
+                    aircraft_id    INTEGER REFERENCES aircraft(id),
+                    on_duty        INTEGER NOT NULL DEFAULT 0,
+                    flights        INTEGER NOT NULL DEFAULT 0,
+                    hours          REAL NOT NULL DEFAULT 0,
+                    hired_utc      TEXT NOT NULL,
+                    paid_until_utc TEXT NOT NULL,
+                    fired          INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS ai_flights (
+                    id            INTEGER PRIMARY KEY,
+                    ai_pilot_id   INTEGER NOT NULL REFERENCES ai_pilots(id),
+                    aircraft_id   INTEGER NOT NULL REFERENCES aircraft(id),
+                    job_id        INTEGER REFERENCES jobs(id),
+                    dep_icao      TEXT NOT NULL,
+                    arr_icao      TEXT NOT NULL,
+                    distance_nm   REAL NOT NULL,
+                    reward        INTEGER NOT NULL,
+                    start_utc     TEXT NOT NULL,
+                    end_utc       TEXT NOT NULL,
+                    status        TEXT NOT NULL DEFAULT 'flying' CHECK (status IN ('flying','done')),
+                    score         INTEGER,
+                    payout        INTEGER,
+                    fuel_cost     INTEGER,
+                    incident      TEXT
+                );
+                CREATE INDEX IF NOT EXISTS ix_ai_flights_status ON ai_flights(status, end_utc);
+                """);
+        }
+        if (current < 7)
+        {
+            // v7: radio navaids (OurAirports navaids.csv) for realistic flight plans.
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS navaids (
+                    id          INTEGER PRIMARY KEY,
+                    ident       TEXT NOT NULL,
+                    name        TEXT NOT NULL,
+                    type        TEXT NOT NULL,
+                    freq_khz    REAL,
+                    lat         REAL NOT NULL,
+                    lon         REAL NOT NULL,
+                    elevation_ft INTEGER,
+                    iso_country TEXT,
+                    mag_var_deg REAL,
+                    usage       TEXT,
+                    associated_airport TEXT
+                );
+                CREATE INDEX IF NOT EXISTS ix_navaids_latlon ON navaids(lat, lon);
+                """);
+        }
+        if (current < 8)
+        {
+            // v8: achievements and daily goals (the airport passport is read from flight_logs).
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS achievements (
+                    pilot_id     INTEGER NOT NULL REFERENCES pilots(id) ON DELETE CASCADE,
+                    code         TEXT NOT NULL,
+                    unlocked_utc TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY (pilot_id, code)
+                );
+                CREATE TABLE IF NOT EXISTS daily_goals (
+                    pilot_id   INTEGER NOT NULL REFERENCES pilots(id) ON DELETE CASCADE,
+                    day        TEXT NOT NULL,
+                    slot       INTEGER NOT NULL,
+                    type       TEXT NOT NULL,
+                    kind       TEXT,
+                    target     REAL NOT NULL,
+                    progress   REAL NOT NULL DEFAULT 0,
+                    reward_cr  INTEGER NOT NULL,
+                    reward_xp  INTEGER NOT NULL,
+                    done_utc   TEXT,
+                    PRIMARY KEY (pilot_id, day, slot)
+                );
+                """);
+        }
+        c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
+    }
+
+    public AirportRef? FindAirport(string icao)
+    {
+        using var c = Open();
+        return c.QueryFirstOrDefault<AirportRef>(
+            "SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports WHERE ident = @icao COLLATE NOCASE",
+            new { icao });
+    }
+
+    /// <summary>Open runways that have both threshold coordinates (many small fields have none).</summary>
+    public IReadOnlyList<RunwayRef> Runways(string icao)
+    {
+        // Read into a mutable row, not straight into the record: Dapper matches a record's constructor
+        // by exact column types, and SQLite reports integer, real or untyped depending on the data.
+        using var c = Open();
+        return c.Query<RunwayRow>(
+            """
+            SELECT le_ident AS LeIdent, he_ident AS HeIdent, le_lat AS LeLat, le_lon AS LeLon,
+                   he_lat AS HeLat, he_lon AS HeLon, width_ft AS WidthFt
+            FROM runways
+            WHERE airport_ident = @icao COLLATE NOCASE AND closed = 0
+              AND le_lat IS NOT NULL AND le_lon IS NOT NULL AND he_lat IS NOT NULL AND he_lon IS NOT NULL
+            """, new { icao })
+            .Select(r => new RunwayRef($"{r.LeIdent}/{r.HeIdent}", r.LeLat, r.LeLon, r.HeLat, r.HeLon, r.WidthFt ?? 100))
+            .ToList();
+    }
+
+    private sealed class RunwayRow
+    {
+        public string? LeIdent { get; set; }
+        public string? HeIdent { get; set; }
+        public double LeLat { get; set; }
+        public double LeLon { get; set; }
+        public double HeLat { get; set; }
+        public double HeLon { get; set; }
+        public double? WidthFt { get; set; }
+    }
+
+    /// <summary>Nearest airport with a runway, used to name a diversion airport.</summary>
+    public AirportRef? NearestAirport(double lat, double lon, double withinNm = 5)
+    {
+        var deg = withinNm / 60.0 + 0.05;
+        using var c = Open();
+        var candidates = c.Query<AirportRef>(
+            """
+            SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports
+            WHERE lat BETWEEN @lat - @deg AND @lat + @deg
+              AND lon BETWEEN @lon - @dlon AND @lon + @dlon
+              AND type NOT IN ('heliport', 'balloonport')
+            """,
+            new { lat, lon, deg, dlon = deg / Math.Max(0.1, Math.Cos(lat * Math.PI / 180)) });
+        return candidates
+            .Select(a => (a, d: Geo.DistanceNm(lat, lon, a.Lat, a.Lon)))
+            .Where(x => x.d <= withinNm)
+            .OrderBy(x => x.d)
+            .Select(x => x.a)
+            .FirstOrDefault();
+    }
+
+    public string? GetSetting(string key)
+    {
+        using var c = Open();
+        return c.ExecuteScalar<string?>("SELECT value FROM settings WHERE key = @key", new { key });
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        using var c = Open();
+        c.Execute("INSERT INTO settings(key, value) VALUES (@key, @value) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            new { key, value });
+    }
+
+    /// <summary>An airport with its name, elevation and runways, for the flight planner.</summary>
+    public PlanAirport? PlanAirport(string icao)
+    {
+        using var c = Open();
+        var a = c.QueryFirstOrDefault<AirportRow>(
+            "SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, elevation_ft AS ElevationFt FROM airports WHERE ident = @icao COLLATE NOCASE",
+            new { icao });
+        return a is null ? null : new PlanAirport(a.Icao, a.Name, a.Lat, a.Lon, (int)(a.ElevationFt ?? 0), Runways(a.Icao));
+    }
+
+    private sealed class AirportRow
+    {
+        public string Icao { get; set; } = "";
+        public string Name { get; set; } = "";
+        public double Lat { get; set; }
+        public double Lon { get; set; }
+        public long? ElevationFt { get; set; }
+    }
+
+    public long NavaidCount()
+    {
+        using var c = Open();
+        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM navaids");
+    }
+
+    /// <summary>Navaids inside the box around two points (plus a margin), for route building.</summary>
+    public IReadOnlyList<Navaid> NavaidsBetween(double lat1, double lon1, double lat2, double lon2, double marginNm = 60)
+    {
+        var m = marginNm / 60.0;
+        var mLon = m / Math.Max(0.1, Math.Cos(Math.Max(Math.Abs(lat1), Math.Abs(lat2)) * Math.PI / 180));
+        using var c = Open();
+        return c.Query<NavaidRow>(
+            """
+            SELECT ident AS Ident, name AS Name, type AS Type, freq_khz AS FreqKhz, lat AS Lat, lon AS Lon,
+                   mag_var_deg AS MagVar, COALESCE(usage, '') AS Usage, COALESCE(associated_airport, '') AS Airport
+            FROM navaids
+            WHERE lat BETWEEN @minLat AND @maxLat AND lon BETWEEN @minLon AND @maxLon
+            """,
+            new
+            {
+                minLat = Math.Min(lat1, lat2) - m, maxLat = Math.Max(lat1, lat2) + m,
+                minLon = Math.Min(lon1, lon2) - mLon, maxLon = Math.Max(lon1, lon2) + mLon,
+            })
+            .Select(n => new Navaid(n.Ident, n.Name, n.Type, n.Lat, n.Lon,
+                // MSFS needs the ICAO region; the associated airport's first two letters give it.
+                n.Airport.Length == 4 && char.IsLetter(n.Airport[0]) && char.IsLetter(n.Airport[1]) ? n.Airport[..2].ToUpperInvariant() : null,
+                n.Usage, n.FreqKhz, n.MagVar))
+            .ToList();
+    }
+
+    private sealed class NavaidRow
+    {
+        public string Ident { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Type { get; set; } = "";
+        public double? FreqKhz { get; set; }
+        public double Lat { get; set; }
+        public double Lon { get; set; }
+        public double? MagVar { get; set; }
+        public string Usage { get; set; } = "";
+        public string Airport { get; set; } = "";
+    }
+
+    public long AirportCount()
+    {
+        using var c = Open();
+        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM airports");
+    }
+
+    public IReadOnlyList<string> Licenses(long pilotId)
+    {
+        using var c = Open();
+        return c.Query<string>("SELECT license_code FROM pilot_licenses WHERE pilot_id = @pilotId", new { pilotId }).ToList();
+    }
+
+    public PilotProfile? GetPilot(long id)
+    {
+        using var c = Open();
+        return c.QueryFirstOrDefault<PilotProfile>(
+            "SELECT id AS Id, name AS Name, xp AS Xp, cash AS Cash, home_icao AS HomeIcao, current_icao AS CurrentIcao, total_hours AS TotalHours FROM pilots WHERE id = @id",
+            new { id });
+    }
+
+    /// <summary>Returns the first pilot, creating one if the database is new.</summary>
+    public long EnsurePilot(string name, string homeIcao, int startingCash = 25_000)
+    {
+        using var c = Open();
+        var id = c.ExecuteScalar<long?>("SELECT id FROM pilots ORDER BY id LIMIT 1");
+        if (id is { } existing) return existing;
+
+        using var tx = c.BeginTransaction();
+        var pid = c.ExecuteScalar<long>(
+            """
+            INSERT INTO pilots(name, home_icao, current_icao, cash) VALUES (@name, @homeIcao, @homeIcao, @startingCash);
+            SELECT last_insert_rowid();
+            """, new { name, homeIcao, startingCash }, tx);
+        c.Execute("INSERT INTO pilot_licenses(pilot_id, license_code) VALUES (@pid, 'SEP')", new { pid }, tx);
+        c.Execute("INSERT INTO transactions(pilot_id, amount, kind, note) VALUES (@pid, @startingCash, 'grant', 'Starting capital')",
+            new { pid, startingCash }, tx);
+        tx.Commit();
+        return pid;
+    }
+}
+
+public sealed class PilotProfile
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public long Xp { get; set; }
+    public long Cash { get; set; }
+    public string HomeIcao { get; set; } = "";
+    public string CurrentIcao { get; set; } = "";
+    public double TotalHours { get; set; }
+}

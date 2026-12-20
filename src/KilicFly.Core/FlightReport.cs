@@ -1,0 +1,73 @@
+namespace KilicFly.Core;
+
+public sealed record AirportRef(string Icao, double Lat, double Lon);
+
+/// <summary>A runway centreline from threshold to threshold (OurAirports le_/he_ ends).</summary>
+public sealed record RunwayRef(string Name, double LeLat, double LeLon, double HeLat, double HeLon, double WidthFt)
+{
+    /// <summary>True when the aircraft sits on the runway surface (plus a margin) and points along it.</summary>
+    public bool Contains(double lat, double lon, double headingTrue, double maxHeadingDiff = 25)
+    {
+        var (cross, along, len) = Geo.RelativeToSegmentFt(LeLat, LeLon, HeLat, HeLon, lat, lon);
+        if (cross > Math.Max(WidthFt, 100) / 2 + 60 || along < -300 || along > len + 300) return false;
+        var bearing = Geo.BearingDeg(LeLat, LeLon, HeLat, HeLon);
+        return Geo.HeadingDiff(headingTrue, bearing) <= maxHeadingDiff ||
+               Geo.HeadingDiff(headingTrue, (bearing + 180) % 360) <= maxHeadingDiff;
+    }
+}
+
+/// <summary>What the player accepted: where from, where to, and how long loading takes.</summary>
+public sealed record FlightPlan(
+    AirportRef Departure,
+    AirportRef Arrival,
+    double ExpectedPayloadLbs,
+    TimeSpan BoardingTime,
+    TimeSpan UnloadingTime,
+    DateTime? DeadlineUtc = null,
+    IReadOnlyList<RunwayRef>? DepartureRunways = null);
+
+public sealed record PhaseChange(FlightPhase From, FlightPhase To, DateTime TimeUtc);
+
+public sealed record FlightEvent(DateTime TimeUtc, string Kind, string Detail);
+
+/// <summary>Everything measured during one flight. Filled in by <see cref="FlightTracker"/>.</summary>
+public sealed class FlightReport
+{
+    public string DepartureIcao { get; set; } = "";
+    public string PlannedArrivalIcao { get; set; } = "";
+    public string? ActualArrivalIcao { get; set; }
+    public string AircraftTitle { get; set; } = "";
+
+    public DateTime? BlockOffUtc { get; set; }
+    public DateTime? TakeoffUtc { get; set; }
+    public DateTime? LandingUtc { get; set; }
+    public DateTime? BlockOnUtc { get; set; }
+    public DateTime? CompletedUtc { get; set; }
+
+    public double FuelAtBlockOffLbs { get; set; }
+    public double FuelAtBlockOnLbs { get; set; }
+    public double FuelUsedLbs => Math.Max(0, FuelAtBlockOffLbs - FuelAtBlockOnLbs);
+    /// <summary>True when the sim reported no fuel burn at all: unlimited fuel, or a SimVar the aircraft does not drive.</summary>
+    public bool FuelNotTracked => AirMinutes > 2 && FuelUsedLbs < 0.1;
+    public double PayloadAtBlockOffLbs { get; set; }
+    public double DistanceFlownNm { get; set; }
+
+    public double? LandingVsFpm { get; set; }       // negative = descending; from the last airborne sample
+    public double? SimTouchdownFpm { get; set; }    // the sim's own PLANE TOUCHDOWN NORMAL VELOCITY, for comparison
+    public double? LandingG { get; set; }
+    public double MaxG { get; set; } = 1.0;
+    public double MinG { get; set; } = 1.0;
+    public int Bounces { get; set; }
+    public int TouchAndGos { get; set; }
+
+    public double OverspeedSeconds { get; set; }
+    public double StallSeconds { get; set; }
+    public double MaxSimRate { get; set; } = 1.0;
+    public bool SlewOrTeleport { get; set; }
+    public bool LeftBeforeBoardingComplete { get; set; }
+    public bool Diverted { get; set; }
+    public bool Crashed { get; set; }
+
+    public double AirMinutes => TakeoffUtc is { } t && LandingUtc is { } l ? (l - t).TotalMinutes : 0;
+    public double BlockMinutes => BlockOffUtc is { } o && BlockOnUtc is { } n ? (n - o).TotalMinutes : 0;
+}

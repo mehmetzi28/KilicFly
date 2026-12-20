@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.db
+*.db-shm
+*.db-wal
+
+# OurAirports data: download from https://ourairports.com/data/ and put next to this file
+*.csv

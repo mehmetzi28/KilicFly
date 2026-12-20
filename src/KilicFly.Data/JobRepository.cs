@@ -1,0 +1,191 @@
+using System.Globalization;
+using Dapper;
+using KilicFly.Core;
+
+namespace KilicFly.Data;
+
+/// <summary>The job board: generated offers per airport, accepted contracts and their outcome.</summary>
+public sealed class JobRepository(Database db)
+{
+    private const string SqlTime = "yyyy-MM-dd HH:mm:ss"; // same text format as SQLite's datetime('now')
+
+    /// <summary>Available, unexpired jobs from an airport, best paying first.</summary>
+    public IReadOnlyList<JobRow> Board(string icao)
+    {
+        using var c = db.Open();
+        return c.Query<JobRow>(
+            """
+            SELECT j.id AS Id, j.kind AS Kind, j.dep_icao AS Dep, j.arr_icao AS Arr, COALESCE(a.name, '') AS ArrName,
+                   j.distance_nm AS DistanceNm, j.payload_lbs AS PayloadLbs, j.pax AS Pax, COALESCE(j.cargo_desc, '') AS Description,
+                   COALESCE(a.lat, 0) AS ArrLat, COALESCE(a.lon, 0) AS ArrLon,
+                   j.reward AS Reward, j.xp_reward AS Xp, j.time_limit_min AS TimeLimitMin, j.expires_utc AS ExpiresUtc,
+                   j.required_license AS License, j.status AS Status
+            FROM jobs j LEFT JOIN airports a ON a.ident = j.arr_icao
+            WHERE j.dep_icao = @icao COLLATE NOCASE AND j.status = 'available' AND j.expires_utc > datetime('now')
+            ORDER BY j.reward DESC
+            """, new { icao }).ToList();
+    }
+
+    public JobRow? Get(long id)
+    {
+        using var c = db.Open();
+        return c.QueryFirstOrDefault<JobRow>(
+            """
+            SELECT id AS Id, kind AS Kind, dep_icao AS Dep, arr_icao AS Arr, distance_nm AS DistanceNm, payload_lbs AS PayloadLbs,
+                   pax AS Pax, COALESCE(cargo_desc, '') AS Description, reward AS Reward, xp_reward AS Xp,
+                   time_limit_min AS TimeLimitMin, expires_utc AS ExpiresUtc, required_license AS License, status AS Status
+            FROM jobs WHERE id = @id
+            """, new { id });
+    }
+
+    /// <summary>Tops the board at an airport up to <paramref name="target"/> offers. Returns how many were added.</summary>
+    public int EnsureBoard(AirportRef origin, AircraftClass ac, int rank, int target = 12, Random? rng = null, double payMultiplier = 1,
+        bool replaceMismatched = true)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM jobs WHERE status = 'available' AND expires_utc <= datetime('now')");
+        // Offers made for a different aircraft (another class, or more than this one can carry) make way for new ones.
+        if (replaceMismatched) c.Execute(
+            """
+            DELETE FROM jobs WHERE dep_icao = @icao AND status = 'available'
+              AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range)
+            """, new { icao = origin.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats, range = ac.RangeNm });
+        long have;
+        if (replaceMismatched)
+            have = c.ExecuteScalar<long>(
+                "SELECT COUNT(*) FROM jobs WHERE dep_icao = @icao AND status = 'available'", new { icao = origin.Icao });
+        else
+        {
+            // An AI pilot's aircraft: leave the player's offers alone and make sure a few fit this aircraft.
+            have = c.ExecuteScalar<long>(
+                """
+                SELECT COUNT(*) FROM jobs WHERE dep_icao = @icao AND status = 'available' AND required_license = @lic
+                  AND payload_lbs <= @payload AND pax <= @seats AND distance_nm <= @range
+                """, new { icao = origin.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats, range = ac.RangeNm });
+            target = Math.Min(target, 6);
+        }
+        if (have >= target) return 0;
+
+        var offers = JobGenerator.Generate(origin, Candidates(origin, ac.RangeNm * 0.8), ac, rank,
+            (int)(target - have), rng ?? Random.Shared, DateTime.UtcNow, payMultiplier);
+
+        using var tx = c.BeginTransaction();
+        foreach (var o in offers)
+            c.Execute(
+                """
+                INSERT INTO jobs(kind, dep_icao, arr_icao, distance_nm, pax, payload_lbs, cargo_desc, required_license,
+                                 min_rank, reward, xp_reward, time_limit_min, expires_utc)
+                VALUES (@kind, @Dep, @Arr, @DistanceNm, @Pax, @PayloadLbs, @Description, @License,
+                        1, @Reward, @Xp, @TimeLimitMin, @expires)
+                """,
+                new
+                {
+                    kind = o.Kind.ToString().ToLowerInvariant(), o.Dep, o.Arr, o.DistanceNm, o.Pax, o.PayloadLbs, o.Description,
+                    o.License, o.Reward, o.Xp, o.TimeLimitMin, expires = o.ExpiresUtc.ToString(SqlTime, CultureInfo.InvariantCulture),
+                }, tx);
+        tx.Commit();
+        return offers.Count;
+    }
+
+    /// <summary>Airports within range that have runway data, as generator candidates.</summary>
+    public IReadOnlyList<JobAirport> Candidates(AirportRef origin, double withinNm)
+    {
+        var dLat = withinNm / 60.0;
+        var dLon = dLat / Math.Max(0.1, Math.Cos(origin.Lat * Math.PI / 180));
+        using var c = db.Open();
+        return c.Query<CandidateRow>(
+            """
+            SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, type AS Type,
+                   longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved
+            FROM airports
+            WHERE type IN ('small_airport', 'medium_airport', 'large_airport')
+              AND longest_rwy_ft IS NOT NULL
+              AND name NOT LIKE '%Air Base%' AND name NOT LIKE '%Airbase%' AND name NOT LIKE '%Air Force%' AND name NOT LIKE '%Military%'
+              AND lat BETWEEN @minLat AND @maxLat AND lon BETWEEN @minLon AND @maxLon
+            """,
+            new { minLat = origin.Lat - dLat, maxLat = origin.Lat + dLat, minLon = origin.Lon - dLon, maxLon = origin.Lon + dLon })
+            .Select(r => new JobAirport(r.Icao, r.Name, r.Lat, r.Lon, r.Type, (int?)r.LongestRunwayFt, r.Paved != 0))
+            .ToList();
+    }
+
+    public bool Accept(long jobId, long pilotId)
+    {
+        using var c = db.Open();
+        return c.Execute(
+            "UPDATE jobs SET status = 'in_progress', pilot_id = @pilotId, accepted_utc = datetime('now') WHERE id = @jobId AND status = 'available'",
+            new { jobId, pilotId }) == 1;
+    }
+
+    public void Finish(long jobId, bool delivered)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE jobs SET status = @status WHERE id = @jobId",
+            new { jobId, status = delivered ? "completed" : "failed" });
+    }
+
+    /// <summary>Contracts left 'in progress' by a closed app can no longer be flown.</summary>
+    public int FailAbandoned()
+    {
+        using var c = db.Open();
+        // Jobs that AI pilots are flying stay in progress.
+        return c.Execute(
+            """
+            UPDATE jobs SET status = 'failed' WHERE status = 'in_progress'
+              AND id NOT IN (SELECT job_id FROM ai_flights WHERE status = 'flying' AND job_id IS NOT NULL)
+            """);
+    }
+
+    private sealed class CandidateRow
+    {
+        public string Icao { get; set; } = "";
+        public string Name { get; set; } = "";
+        public double Lat { get; set; }
+        public double Lon { get; set; }
+        public string Type { get; set; } = "";
+        public long? LongestRunwayFt { get; set; }
+        public long Paved { get; set; }
+    }
+}
+
+public sealed class JobRow
+{
+    public long Id { get; set; }
+    public string Kind { get; set; } = "";
+    public string Dep { get; set; } = "";
+    public string Arr { get; set; } = "";
+    public string ArrName { get; set; } = "";
+    public double ArrLat { get; set; }
+    public double ArrLon { get; set; }
+    public double DistanceNm { get; set; }
+    public long PayloadLbs { get; set; }
+    public long Pax { get; set; }
+    public string Description { get; set; } = "";
+    public long Reward { get; set; }
+    public long Xp { get; set; }
+    public long? TimeLimitMin { get; set; }
+    public string ExpiresUtc { get; set; } = "";
+    public string License { get; set; } = "";
+    public string Status { get; set; } = "";
+
+    /// <summary>Why the pilot can't fly this job now (set by the app), empty if they can.</summary>
+    public string Problem { get; set; } = "";
+    public bool CanFly => Problem.Length == 0;
+
+    public JobKind JobKind => Enum.TryParse<JobKind>(Kind, true, out var k) ? k : JobKind.Cargo;
+    public string KindText => JobKind switch
+    {
+        JobKind.Charter => "Charter",
+        JobKind.Bush => "Bush",
+        JobKind.Medical => "Medical",
+        _ => "Cargo",
+    };
+    public string LoadText => Pax > 0 ? $"{Pax} pax ({PayloadLbs:N0} lb)" : $"{PayloadLbs:N0} lb";
+    public string DistanceText => $"{DistanceNm:F0} nm";
+    public string RewardText => $"{Reward:N0} cr";
+    public string LimitText => TimeLimitMin is { } m ? $"{m / 60}:{m % 60:00}" : "";
+    public string ExpiresText => DateTime.TryParse(ExpiresUtc, CultureInfo.InvariantCulture,
+        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var e)
+        ? FormatLeft(e - DateTime.UtcNow) : "";
+
+    private static string FormatLeft(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours} h" : $"{Math.Max(0, (int)t.TotalMinutes)} min";
+}

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    SimConnect link. Needs the MSFS SDK installed (Dev Mode in MSFS > Help > SDK Installer).
+    The SDK installer sets MSFS2024_SDK (2024) or MSFS_SDK (2020); either works for reading SimVars.
+    Override with: dotnet build -p:SimConnectSdkRoot="D:\MSFS 2024 SDK"
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <SimConnectSdkRoot Condition="'$(SimConnectSdkRoot)' == '' and '$(MSFS2024_SDK)' != ''">$(MSFS2024_SDK)</SimConnectSdkRoot>
+    <SimConnectSdkRoot Condition="'$(SimConnectSdkRoot)' == '' and '$(MSFS_SDK)' != ''">$(MSFS_SDK)</SimConnectSdkRoot>
+    <SimConnectLib>$([System.IO.Path]::Combine('$(SimConnectSdkRoot)', 'SimConnect SDK', 'lib'))</SimConnectLib>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.FlightSimulator.SimConnect">
+      <HintPath>$(SimConnectLib)/managed/Microsoft.FlightSimulator.SimConnect.dll</HintPath>
+    </Reference>
+    <!-- The managed wrapper loads the native SimConnect.dll from the exe folder. -->
+    <None Include="$(SimConnectLib)/SimConnect.dll" Link="SimConnect.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\KilicFly.Core\KilicFly.Core.csproj" />
+  </ItemGroup>
+
+  <Target Name="CheckSimConnectSdk" BeforeTargets="ResolveAssemblyReferences"
+          Condition="!Exists('$(SimConnectLib)/managed/Microsoft.FlightSimulator.SimConnect.dll')">
+    <Error Text="SimConnect SDK not found at '$(SimConnectLib)'. Install the MSFS SDK (Dev Mode > Help > SDK Installer), then restart your terminal/IDE so MSFS2024_SDK or MSFS_SDK is set, or pass -p:SimConnectSdkRoot=&quot;C:\MSFS 2024 SDK&quot;." />
+  </Target>
+</Project>

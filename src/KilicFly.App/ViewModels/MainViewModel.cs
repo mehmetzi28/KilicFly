@@ -1,0 +1,953 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using KilicFly.App.Services;
+using KilicFly.Core;
+using KilicFly.Data;
+
+namespace KilicFly.App.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly Database _db = new();
+    private readonly FlightLogRepository _logbook;
+    private readonly JobRepository _jobs;
+    private readonly HangarRepository _hangar;
+    private FleetRow? _activeAircraft;
+    private long? _activeJobId;
+    private DateTime? _activeDeadlineUtc;
+    private readonly ReputationRepository _reputation;
+    private readonly CompanyRepository _company;
+    private readonly CareerRepository _career;
+    private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private SimBriefPlan? _simBrief;
+    private string? _simBriefPln;
+    private JobKind? _activeJobKind;
+    private readonly CompanyOperations _operations;
+    private readonly DispatcherTimer _companyTimer;
+    private const int PilotAllowanceLbs = 170; // the sim counts the pilot as payload
+    private readonly FlightSession _session;
+    private readonly DispatcherTimer _uiTimer;
+    private readonly Dispatcher _ui = Application.Current.Dispatcher;
+    private long _pilotId;
+
+    public MainViewModel()
+    {
+        _db.EnsureCreated();
+        _logbook = new FlightLogRepository(_db);
+        _jobs = new JobRepository(_db);
+        _hangar = new HangarRepository(_db);
+        _reputation = new ReputationRepository(_db);
+        _career = new CareerRepository(_db);
+        _company = new CompanyRepository(_db);
+        _operations = new CompanyOperations(_db);
+        _companyTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => CompanyTick(), _ui);
+        _session = new FlightSession(_db);
+
+        _session.ConnectionChanged += (up, name) => _ui.InvokeAsync(() =>
+        {
+            IsConnected = up;
+            ConnectionText = up ? $"Connected to {name}" : "Waiting for MSFS ...";
+        });
+        _session.TelemetryReceived += t => Volatile.Write(ref _latestBox, new Box(t));
+        _session.Message += m => _ui.InvokeAsync(() => AddLog(m));
+        _session.PhaseChanged += c => _ui.InvokeAsync(() => AddLog($"{c.From} \u2192 {c.To}"));
+        _session.Finished += o => _ui.InvokeAsync(() => OnFinished(o));
+
+        _uiTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => RefreshLive(), _ui);
+        _uiTimer.Start();
+
+        _ = InitialiseAsync();
+    }
+
+    // ---------- bindable state ----------
+
+    [ObservableProperty] private string _connectionText = "Waiting for MSFS ...";
+    [ObservableProperty] private bool _isConnected;
+    [ObservableProperty] private string _setupText = "";
+
+    [ObservableProperty] private string _pilotName = "";
+    [ObservableProperty] private string _rankTitle = "";
+    [ObservableProperty] private string _xpText = "";
+    [ObservableProperty] private double _rankProgress;
+    [ObservableProperty] private string _cashText = "";
+    [ObservableProperty] private string _hoursText = "";
+    [ObservableProperty] private string _currentAirport = "";
+    [ObservableProperty] private string _aircraftText = "";
+    [ObservableProperty] private bool _randomFailures;
+    [ObservableProperty] private bool _hasCurrentJob;
+    [ObservableProperty] private string _simBriefUser = "";
+    [ObservableProperty] private string _careerSummary = "";
+    [ObservableProperty] private string _dailyBonusText = "";
+    [ObservableProperty] private string _passportTitle = "AIRPORT PASSPORT";
+    public ObservableCollection<GoalRow> DailyGoalList { get; } = [];
+    public ObservableCollection<AchievementView> AchievementList { get; } = [];
+    public ObservableCollection<PassportRow> PassportList { get; } = [];
+    [ObservableProperty] private string _currentJobTitle = "";
+    [ObservableProperty] private string _currentJobDetail = "";
+    [ObservableProperty] private string _currentJobDeadline = "";
+    [ObservableProperty] private bool _autoLoad = true;
+    [ObservableProperty] private bool _autoFuel = true;
+    [ObservableProperty] private string _fuelText = "";
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand))] private string _departure = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand))] private string _arrival = "";
+    [ObservableProperty] private string _payloadLbs = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand))]
+    private bool _flightActive;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand))] private bool _ready;
+
+    [ObservableProperty] private string _phase = "No flight";
+    [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
+    [ObservableProperty] private string _aircraft = "";
+    [ObservableProperty] private string _altitude = "\u2013";
+    [ObservableProperty] private string _agl = "\u2013";
+    [ObservableProperty] private string _groundSpeed = "\u2013";
+    [ObservableProperty] private string _verticalSpeed = "\u2013";
+    [ObservableProperty] private string _fuel = "\u2013";
+    [ObservableProperty] private string _payload = "\u2013";
+    [ObservableProperty] private string _gForce = "\u2013";
+    [ObservableProperty] private bool _onGround;
+    [ObservableProperty] private bool _parkingBrake;
+    [ObservableProperty] private bool _enginesRunning;
+
+    [ObservableProperty] private string _resultTitle = "";
+    [ObservableProperty] private string _resultBody = "";
+    [ObservableProperty] private bool _hasResult;
+
+    public ObservableCollection<LogbookRow> Logbook { get; } = [];
+    public ObservableCollection<JobRow> Jobs { get; } = [];
+    [ObservableProperty] private string _boardTitle = "";
+    public ObservableCollection<string> Events { get; } = [];
+    public ObservableCollection<FleetRow> Fleet { get; } = [];
+    public ObservableCollection<ReputationRow> Standings { get; } = [];
+    public ObservableCollection<AiPilotRow> AiPilots { get; } = [];
+    public ObservableCollection<AiPilotProfile> Applicants { get; } = [];
+    public ObservableCollection<AiFlightLogRow> CompanyLog { get; } = [];
+    public ObservableCollection<AircraftChoice> AssignableAircraft { get; } = [];
+    [ObservableProperty] private bool _hasCompany;
+    [ObservableProperty] private string _companyTitle = "";
+    [ObservableProperty] private string _newCompanyName = "";
+    public MapPresenter MapView { get; } = new();
+    [ObservableProperty] private string _mapTitle = "Your aircraft, the planned route and the flown track. Pick a logbook flight to replay it here.";
+    [ObservableProperty] private LogbookRow? _selectedFlight;
+    public ObservableCollection<CatalogRow> Catalog { get; } = [];
+    public ObservableCollection<LicenseRow> LicenseList { get; } = [];
+    [ObservableProperty] private string _hangarTitle = "";
+
+    // ---------- commands ----------
+
+    private bool CanStart() => Ready && !FlightActive && Departure.Trim().Length >= 3 && Arrival.Trim().Length >= 3;
+
+    [RelayCommand(CanExecute = nameof(CanStart))]
+    private void StartFlight()
+    {
+        var dep = _db.FindAirport(Departure.Trim());
+        var arr = _db.FindAirport(Arrival.Trim());
+        if (dep is null || arr is null)
+        {
+            AddLog($"Unknown airport: {(dep is null ? Departure : Arrival)}");
+            return;
+        }
+
+        var payload = double.TryParse(PayloadLbs, out var p) ? p : 0;
+        var nm = Geo.DistanceNm(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
+        var reward = Economy.FreeFlightReward;
+        var xp = Economy.FlightXp(nm);
+        // Flown in the active aircraft if it is parked at the departure (a ferry: fuel, rent and wear apply);
+        // otherwise a personal flight outside the economy.
+        var ac = _activeAircraft is { Grounded: false } a && a.LocationIcao.Equals(dep.Icao, StringComparison.OrdinalIgnoreCase)
+            ? ToFlightAircraft(a) : null;
+
+        var plan = new FlightPlan(dep, arr, payload, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60),
+            DepartureRunways: _db.Runways(dep.Icao));
+
+        HasResult = false;
+        Events.Clear();
+        _activeJobId = null;
+        _activeJobKind = null;
+        _session.BeginFlight(_pilotId, plan, reward, xp, jobId: null, ac,
+            PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao));
+        ShowNewFlightOnMap(dep, arr);
+        FlightActive = true;
+        ShowCurrentJob($"FREE FLIGHT  {dep.Icao} \u2192 {arr.Icao}",
+            $"{nm:N0} nm \u00b7 XP only, no pay{(ac is null ? "" : $" \u00b7 {ac.Registration} {ac.Type.Name}")}");
+        if (_simBrief is { } plan2 && plan2.Matches(dep.Icao, arr.Icao) && AutoLoad &&
+            _session.ApplyLoadout(new LoadoutRequest((int)plan2.PayloadLbs, plan2.Pax, PilotAllowanceLbs, AutoFuel && plan2.RampFuelLbs > 0 ? plan2.RampFuelLbs : null)))
+            AddLog($"Loading your SimBrief payload ({plan2.PayloadLbs:N0} lb){(AutoFuel ? $" and {plan2.RampFuelLbs:N0} lb of fuel" : "")}\u2026");
+        AddLog($"Free flight, {nm:F0} nm, earns up to {xp} XP (no pay; take a job from the board to earn credits).");
+        AddLog(ac is null
+            ? "Personal flight: no aircraft costs, and none of your aircraft moves."
+            : $"Ferry in {ac.Registration} {ac.Type.Name}: fuel{(ac.Rented ? ", rent" : "")} and wear apply.");
+    }
+
+    private bool CanFlyJob(JobRow? job) => job is not null && job.CanFly && Ready && !FlightActive;
+
+    [RelayCommand(CanExecute = nameof(CanFlyJob))]
+    private void FlyJob(JobRow? job)
+    {
+        if (job is null || FlightActive || _activeAircraft is null) return;
+        var aircraft = ToFlightAircraft(_activeAircraft);
+        var dep = _db.FindAirport(job.Dep);
+        var arr = _db.FindAirport(job.Arr);
+        if (dep is null || arr is null || !_jobs.Accept(job.Id, _pilotId))
+        {
+            AddLog("That job is no longer available.");
+            RefreshBoard();
+            return;
+        }
+
+        var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + job.PayloadLbs / 10, 60, 120));
+        var plan = new FlightPlan(dep, arr, job.PayloadLbs + PilotAllowanceLbs, boarding, boarding,
+            DeadlineUtc: job.TimeLimitMin is { } m ? DateTime.UtcNow.AddMinutes(m) : null,
+            DepartureRunways: _db.Runways(dep.Icao));
+
+        HasResult = false;
+        Events.Clear();
+        _activeJobId = job.Id;
+        _activeJobKind = job.JobKind;
+        _activeDeadlineUtc = plan.DeadlineUtc;
+        Departure = job.Dep;
+        Arrival = job.Arr;
+        PayloadLbs = job.PayloadLbs.ToString();
+        _session.BeginFlight(_pilotId, plan, (int)job.Reward, (int)job.Xp, job.Id, aircraft,
+            PlanFailure(_activeAircraft, job.DistanceNm), FuelFactor(dep.Icao));
+        ShowNewFlightOnMap(dep, arr);
+        FlightActive = true;
+        Jobs.Remove(job);
+        ShowCurrentJob($"{job.KindText.ToUpperInvariant()}  {job.Dep} \u2192 {job.Arr} {job.ArrName}",
+            $"{job.Description} \u00b7 {job.LoadText} \u00b7 {job.DistanceText} \u00b7 pays up to {job.RewardText} \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
+
+        AddLog($"{job.KindText} job: {job.Description} to {job.Arr} ({job.ArrName}), {job.DistanceText}, pays up to {job.RewardText}.");
+        AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour:N0} cr per hour" : "")}. Fuel is charged at the end.");
+        var fromSimBrief = _simBrief is { } sb && sb.Matches(job.Dep, job.Arr) && sb.RampFuelLbs > 0;
+        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, job.DistanceNm);
+        if (fromSimBrief && AutoFuel) AddLog($"Using your SimBrief block fuel: {fuel:N0} lb.");
+        if (AutoLoad && _session.ApplyLoadout(new LoadoutRequest((int)job.PayloadLbs, (int)job.Pax, PilotAllowanceLbs, fuel)))
+            AddLog($"Loading {job.LoadText}{(fuel is { } f ? $" and {f:N0} lb of fuel" : "")} into the aircraft\u2026");
+        else
+            AddLog($"Load {job.LoadText} in the sim's payload menu. KilicFly expects about {job.PayloadLbs + PilotAllowanceLbs:N0} lb including you.");
+        if (job.TimeLimitMin is { } limit)
+            AddLog($"Time limit {job.LimitText} from now: park at {job.Arr} by {DateTime.Now.AddMinutes(limit):HH:mm} or the pay is halved.");
+    }
+
+    [RelayCommand]
+    private void RefreshBoard()
+    {
+        var origin = _db.FindAirport(CurrentAirport);
+        if (origin is null) return;
+        var p = _db.GetPilot(_pilotId);
+        var rank = Ranks.For(p?.Xp ?? 0).Number;
+
+        // Jobs are sized for the aircraft in use when it is here; otherwise for the best class you're licensed for.
+        var here = _activeAircraft is { } a && a.LocationIcao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase) ? a : null;
+        var ac = here?.ToType().AsClass() ?? AircraftClasses.Best(_db.Licenses(_pilotId));
+        var rep = _reputation.Get(_pilotId, origin.Icao);
+        _jobs.EnsureBoard(origin, ac, rank, Reputation.BoardSize(rep), payMultiplier: Reputation.PayMultiplier(rep));
+        var standing = $"Standing {rep:F0} ({Reputation.Label(rep)})";
+        var fuelFactor = FuelFactor(origin.Icao);
+        FuelText = $"Fuel at {origin.Icao} today: avgas {HangarRules.AvgasPerLb * fuelFactor:F2}, Jet A {HangarRules.JetAPerLb * fuelFactor:F2} cr/lb ({fuelFactor - 1:+0%;-0%;0%} vs usual)";
+
+        string? common = _activeAircraft switch
+        {
+            null => "Rent or buy an aircraft in the Hangar tab first",
+            { } x when here is null => $"Your {x.Registration} is at {x.LocationIcao}",
+            { Grounded: true } x => $"{x.Registration} needs repairs (Hangar tab)",
+            _ => null,
+        };
+
+        Jobs.Clear();
+        foreach (var j in _jobs.Board(origin.Icao))
+        {
+            j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
+            Jobs.Add(j);
+        }
+        MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
+            Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
+        BoardTitle = here is null
+            ? $"Jobs from {origin.Icao}. {standing}. {common}."
+            : $"Jobs from {origin.Icao} ({standing}) for {here.Registration} {here.Name}: up to {ac.MaxPayloadLbs:N0} lb, {ac.Seats} seats, {ac.RangeNm:N0} nm";
+        FlyJobCommand.NotifyCanExecuteChanged();
+    }
+
+    // ---------- company ----------
+
+    private bool CanFound() => Ready && !HasCompany;
+
+    [RelayCommand(CanExecute = nameof(CanFound))]
+    private void FoundCompany()
+    {
+        var name = NewCompanyName.Trim();
+        if (name.Length >= 2 && !Confirm($"Found {name} for {Company.FoundingCost:N0} cr?")) return;
+        CompanyResult(_company.Found(_pilotId, name), $"{name} is open for business. Hire a pilot and give them one of your aircraft.");
+    }
+
+    [RelayCommand]
+    private void HirePilot(AiPilotProfile? who)
+    {
+        if (who is null) return;
+        if (!Confirm($"Hire {who.Name} ({who.License}, skill {who.Skill}) for {who.SalaryPerDay:N0} cr a day? The first two days ({who.HiringFee:N0} cr) are paid now.")) return;
+        CompanyResult(_company.Hire(_pilotId, who, DateTime.UtcNow), $"Hired {who.Name}. Give them an aircraft and put them on duty.");
+    }
+
+    [RelayCommand]
+    private void FirePilot(AiPilotRow? p)
+    {
+        if (p is null || !Confirm($"Let {p.Name} go? Their salary stops now.")) return;
+        CompanyResult(_company.Fire(_pilotId, p.Id), $"{p.Name} has left the company.");
+    }
+
+    [RelayCommand]
+    private void ToggleDuty(AiPilotRow? p)
+    {
+        if (p is null) return;
+        if (!p.OnDuty && p.AircraftId is null) { AddLog($"Give {p.Name} an aircraft first."); return; }
+        _company.SetOnDuty(_pilotId, p.Id, !p.OnDuty);
+        RefreshCompany();
+        if (!p.OnDuty) CompanyTick(); // send them off straight away
+    }
+
+    /// <summary>Called by the window when a pilot's aircraft is picked in the Company tab.</summary>
+    public void AssignAircraft(AiPilotRow p, long aircraftId)
+    {
+        if ((p.AircraftId ?? 0) == aircraftId) return;
+        CompanyResult(_company.Assign(_pilotId, p.Id, aircraftId == 0 ? null : aircraftId),
+            aircraftId == 0 ? $"{p.Name} has no aircraft now." : $"{p.Name} now flies {AssignableAircraft.FirstOrDefault(a => a.Id == aircraftId)?.Text}.");
+    }
+
+    private void CompanyResult(string? error, string success)
+    {
+        if (error is not null)
+        {
+            AddLog(error);
+            MessageBox.Show(error, "KilicFly", MessageBoxButton.OK, MessageBoxImage.Information);
+            RefreshCompany();
+            return;
+        }
+        AddLog(success);
+        RefreshPilot();
+    }
+
+    private void CompanyTick()
+    {
+        if (!Ready) return;
+        IReadOnlyList<string> log;
+        try { log = _operations.Tick(_pilotId, DateTime.UtcNow, Random.Shared); }
+        catch (Exception ex) { App.Log("Company tick", ex); return; }
+        foreach (var m in log) AddLog(m);
+        if (log.Count > 0)
+        {
+            RefreshPilot();
+            if (!FlightActive) RefreshBoard();
+        }
+        DrawAiFlights();
+    }
+
+    private void DrawAiFlights()
+    {
+        var now = DateTime.UtcNow;
+        var flights = new List<(MapPoint, MapPoint, MapPoint, double, string)>();
+        foreach (var f in _company.Flying(_pilotId))
+        {
+            if (_db.FindAirport(f.Dep) is not { } dep || _db.FindAirport(f.Arr) is not { } arr) continue;
+            var (lat, lon, hdg) = Company.Position(dep, arr, CompanyRepository.FromSql(f.StartUtc), CompanyRepository.FromSql(f.EndUtc), now);
+            flights.Add((new MapPoint(dep.Lat, dep.Lon), new MapPoint(arr.Lat, arr.Lon), new MapPoint(lat, lon), hdg, $"{f.Registration} {f.PilotName}"));
+        }
+        MapView.ShowAiFlights(flights);
+    }
+
+    private void RefreshCompany()
+    {
+        var company = _company.Get(_pilotId);
+        HasCompany = company is not null;
+        FoundCompanyCommand.NotifyCanExecuteChanged();
+
+        AiPilots.Clear();
+        foreach (var p in _company.Pilots(_pilotId)) AiPilots.Add(p);
+
+        AssignableAircraft.Clear();
+        AssignableAircraft.Add(new AircraftChoice(0, "none"));
+        foreach (var a in Fleet.Where(a => !a.IsRented)) AssignableAircraft.Add(new AircraftChoice(a.AircraftId, $"{a.Registration} {a.Name} ({a.License}) at {a.LocationIcao}"));
+
+        var hired = AiPilots.Select(p => p.Name).ToHashSet();
+        Applicants.Clear();
+        foreach (var c in Company.Candidates(_pilotId, DateOnly.FromDateTime(DateTime.UtcNow)).Where(c => !hired.Contains(c.Name))) Applicants.Add(c);
+
+        CompanyLog.Clear();
+        foreach (var l in _company.Recent(_pilotId)) CompanyLog.Add(l);
+
+        var payroll = AiPilots.Sum(p => p.SalaryPerDay);
+        CompanyTitle = company is null
+            ? $"Found a company to hire AI pilots who fly your owned aircraft in real time, even while KilicFly is closed. Costs {Company.FoundingCost:N0} cr and needs the rank {Ranks.All.First(r => r.Number == Company.MinRank).Title}."
+            : $"{company.Name}: {AiPilots.Count} pilot(s), {AiPilots.Count(p => p.FlyingTo is not null)} flying, payroll {payroll:N0} cr a day. Last 50 flights earned {CompanyLog.Sum(l => l.Net):+#,0;-#,0;0} cr.";
+    }
+
+    // ---------- SimBrief ----------
+
+    partial void OnSimBriefUserChanged(string value)
+    {
+        if (Ready) _db.SetSetting("simbrief_user", value.Trim());
+    }
+
+    private static string PlansFolder()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KilicFly", "Flight Plans");
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    /// <summary>Fetches the pilot's latest SimBrief plan: fills the route and keeps its fuel, payload and MSFS .PLN.</summary>
+    [RelayCommand]
+    private async Task ImportSimBrief()
+    {
+        if (string.IsNullOrWhiteSpace(SimBriefUser)) { AddLog("Type your SimBrief username (or pilot ID) first."); return; }
+        try
+        {
+            var plan = SimBrief.Parse(await Http.GetStringAsync(SimBrief.LatestPlanUrl(SimBriefUser)));
+            _simBrief = plan;
+            _simBriefPln = null;
+            if (plan.PlnUrl is { } url)
+            {
+                var path = Path.Combine(PlansFolder(), $"SimBrief {plan.Origin}-{plan.Destination}.pln");
+                await File.WriteAllBytesAsync(path, await Http.GetByteArrayAsync(url));
+                _simBriefPln = path;
+            }
+            if (!FlightActive)
+            {
+                Departure = plan.Origin;
+                Arrival = plan.Destination;
+                PayloadLbs = plan.PayloadLbs > 0 ? Math.Round(plan.PayloadLbs).ToString("0") : "";
+            }
+            var age = plan.GeneratedUtc is { } g ? $", made {(DateTime.UtcNow - g).TotalHours:0.#} h ago" : "";
+            AddLog($"SimBrief plan{(plan.FlightNumber is { } fn ? $" {fn}" : "")}: {plan.Summary}{age}.");
+            if (plan.Route.Length > 0) AddLog($"Route: {plan.Route}");
+            AddLog(_simBriefPln is null
+                ? "SimBrief gave no MSFS plan file, so Send flight plan will use KilicFly's own route."
+                : "Send flight plan now sends this SimBrief route, and Fly uses its block fuel.");
+            if (_activeAircraft?.ToType() is { } t && plan.AircraftIcao.Length > 0 && !t.IcaoType.Equals(plan.AircraftIcao, StringComparison.OrdinalIgnoreCase))
+                AddLog($"\u26a0 The plan is for a {plan.AircraftIcao}, but your active aircraft is a {t.IcaoType}.");
+        }
+        catch (FormatException ex) { AddLog($"SimBrief: {ex.Message}"); }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException)
+        {
+            AddLog($"Couldn't reach SimBrief: {ex.Message}");
+        }
+    }
+
+    [RelayCommand]
+    private void OpenSimBrief(JobRow? job)
+    {
+        if (job is null) return;
+        var url = SimBrief.DispatchUrl(job.Dep, job.Arr, _activeAircraft?.ToType().IcaoType, (int)job.Pax, job.Pax > 0 ? 0 : job.PayloadLbs);
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) { AddLog($"Couldn't open the browser: {ex.Message}"); return; }
+        AddLog($"SimBrief opened for {job.Dep} \u2192 {job.Arr}. Generate the plan there, then press Import plan here.");
+    }
+
+    // ---------- career: achievements, daily goals, passport ----------
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
+
+    private void RefreshCareer()
+    {
+        var stats = _career.Stats(_pilotId);
+        var unlocked = _career.Unlocked(_pilotId);
+        AchievementList.Clear();
+        foreach (var a in Achievements.All
+                     .OrderByDescending(a => unlocked.ContainsKey(a.Code))
+                     .ThenByDescending(a => a.Progress(stats) / a.Target))
+            AchievementList.Add(new AchievementView(a, stats, unlocked.GetValueOrDefault(a.Code)));
+
+        DailyGoalList.Clear();
+        foreach (var g in _career.Goals(_pilotId, Today)) DailyGoalList.Add(g);
+        var (bonusCr, bonusXp) = DailyGoals.Bonus(stats.Rank);
+        DailyBonusText = DailyGoalList.All(g => g.Done)
+            ? "All three done today, bonus collected. New goals tomorrow."
+            : $"Finish all three today for a bonus of {bonusCr:N0} cr and {bonusXp} XP. New goals every day at midnight.";
+
+        PassportList.Clear();
+        foreach (var p in _career.Passport(_pilotId)) PassportList.Add(p);
+        PassportTitle = $"AIRPORT PASSPORT \u00b7 {stats.Airports} airports in {stats.Countries} countr{(stats.Countries == 1 ? "y" : "ies")}";
+        CareerSummary = $"{stats.Flights} flights, {stats.JobsDelivered} jobs delivered, {stats.Hours:N1} h, {stats.TotalNm:N0} nm. " +
+                        $"{unlocked.Count} of {Achievements.All.Count} achievements, {stats.ButterLandings} butter landings.";
+    }
+
+    /// <summary>Daily goals and achievements after a flight. Returns lines for the result card.</summary>
+    private IEnumerable<string> RecordCareer(FlightOutcome o, bool delivered)
+    {
+        var r = o.Report;
+        var lines = new List<string>();
+        try
+        {
+            var arr = r.ActualArrivalIcao;
+            var newAirport = arr is not null && _career.IsNewAirport(_pilotId, arr, _career.LastFlightId(_pilotId));
+            var flight = new GoalFlight(o.Phase == FlightPhase.Completed, delivered, _activeJobKind, r.DistanceFlownNm, r.AirMinutes,
+                r.LandingVsFpm ?? 0, o.Score.Score, newAirport);
+            if (newAirport) lines.Add($"New airport in your passport: {arr}");
+            lines.AddRange(_career.RecordFlight(_pilotId, Today, flight));
+            lines.AddRange(_career.CheckAchievements(_pilotId).Select(a => $"\U0001F3C6 Achievement: {a.Title} (+{a.RewardCr:N0} cr, +{a.RewardXp} XP)"));
+        }
+        catch (Exception ex) { lines.Add($"Career update failed: {ex.Message}"); }
+        foreach (var l in lines) AddLog(l);
+        return lines;
+    }
+
+    // ---------- failures and market ----------
+
+    partial void OnAutoLoadChanged(bool value)
+    {
+        if (Ready) _db.SetSetting("auto_payload", value ? "1" : "0");
+    }
+
+    partial void OnAutoFuelChanged(bool value)
+    {
+        if (Ready) _db.SetSetting("auto_fuel", value ? "1" : "0");
+    }
+
+    partial void OnRandomFailuresChanged(bool value)
+    {
+        if (Ready) _db.SetSetting("random_failures", value ? "1" : "0");
+    }
+
+    /// <summary>Rolls a hidden failure for this flight when random failures are on. Worn aircraft fail more often.</summary>
+    private FailurePlan? PlanFailure(FleetRow? aircraft, double distanceNm)
+    {
+        if (!RandomFailures) return null;
+        var type = aircraft?.ToType();
+        var condition = aircraft is { IsRented: false } owned ? owned.ConditionPct : 100;
+        return Failures.Plan(Random.Shared, condition, type?.MultiEngine ?? false, distanceNm / (type?.CruiseKts ?? 115) * 60);
+    }
+
+    private static double FuelFactor(string icao) => MarketEvents.FuelPriceFactor(icao, DateOnly.FromDateTime(DateTime.UtcNow));
+
+    // ---------- flight plans ----------
+
+    private bool CanPlanJob(JobRow? job) => job is not null && Ready;
+
+    [RelayCommand(CanExecute = nameof(CanPlanJob))]
+    private Task PlanJob(JobRow? job) => job is null ? Task.CompletedTask : SendPlanAsync(job.Dep, job.Arr);
+
+    private bool CanSendPlan() => Ready && Departure.Trim().Length >= 3 && Arrival.Trim().Length >= 3;
+
+    [RelayCommand(CanExecute = nameof(CanSendPlan))]
+    private Task SendPlan() => SendPlanAsync(Departure.Trim(), Arrival.Trim());
+
+    /// <summary>
+    /// Builds a realistic plan for the aircraft in use, saves it as a .PLN and asks MSFS to load it through
+    /// SimConnect. The file is the fallback: load it from the sim's world map if the sim doesn't take it.
+    /// </summary>
+    private async Task SendPlanAsync(string depIcao, string arrIcao)
+    {
+        if (_simBrief is { } sb && sb.Matches(depIcao, arrIcao) && _simBriefPln is { } sbPath && File.Exists(sbPath))
+        {
+            AddLog($"Sending your SimBrief plan: {sb.Route}");
+            await LoadPlanInSim(sbPath);
+            return;
+        }
+
+        var dep = _db.PlanAirport(depIcao);
+        var arr = _db.PlanAirport(arrIcao);
+        if (dep is null || arr is null) { AddLog($"Unknown airport: {(dep is null ? depIcao : arrIcao)}"); return; }
+
+        var type = _activeAircraft?.ToType();
+        var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon));
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "KilicFly", "Flight Plans");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, plan.FileName);
+        await File.WriteAllTextAsync(path, FlightPlanner.ToPln(plan), new System.Text.UTF8Encoding(false));
+
+        MapView.ShowPlan(plan.Waypoints.Select(w => (new MapPoint(w.Lat, w.Lon), w.Ident)).ToList());
+        MapTitle = $"Plan: {plan.Summary}";
+        AddLog($"Flight plan{(type is null ? "" : $" for the {type.Name}")}: {plan.Summary}.");
+        if (plan.RouteType == "Direct" && plan.DirectNm >= 40 && _db.NavaidCount() == 0)
+            AddLog("Direct route: put OurAirports navaids.csv next to airports.csv and restart to get VOR waypoints.");
+
+        await LoadPlanInSim(path);
+    }
+
+    private async Task LoadPlanInSim(string path)
+    {
+        var sentAt = DateTime.UtcNow;
+        if (!_session.LoadFlightPlan(Path.ChangeExtension(path, null)))
+        {
+            AddLog($"MSFS isn't connected, so the plan was saved instead: load {path} from the sim's world map (Load/Save).");
+            return;
+        }
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        AddLog(_session.LastSimExceptionUtc >= sentAt
+            ? $"MSFS didn't accept the plan through SimConnect. Load it from the world map instead: {path}"
+            : $"Sent to MSFS. If it doesn't show in the flight planner or GPS, load {path} from the world map.");
+    }
+
+    // ---------- map ----------
+
+    private void ShowNewFlightOnMap(AirportRef dep, AirportRef arr)
+    {
+        MapView.ClearTrack();
+        MapView.FollowAircraft = true;
+        MapView.ShowRoute(new MapPoint(dep.Lat, dep.Lon), dep.Icao, new MapPoint(arr.Lat, arr.Lon), arr.Icao);
+        MapTitle = $"Live: {dep.Icao} \u2192 {arr.Icao}";
+    }
+
+    partial void OnSelectedFlightChanged(LogbookRow? value)
+    {
+        if (value is null || FlightActive) return;
+        var track = _logbook.Track(value.Id).Select(p => new MapPoint(p.Lat, p.Lon)).ToList();
+        var dep = _db.FindAirport(value.Dep);
+        var arr = _db.FindAirport(value.Arr);
+        MapView.ShowFlight(track,
+            dep is null ? null : new MapPoint(dep.Lat, dep.Lon), value.Dep,
+            arr is null ? null : new MapPoint(arr.Lat, arr.Lon), value.Arr);
+        MapTitle = track.Count > 1
+            ? $"Replay: {value.Route} on {value.Date}, {track.Count} track points. Open the Map tab to see it."
+            : $"{value.Route} on {value.Date} has no recorded track.";
+    }
+
+    [RelayCommand]
+    private void FollowAircraft()
+    {
+        MapView.FollowAircraft = true;
+        if (Volatile.Read(ref _latestBox) is { } b) MapView.CentreOn(new MapPoint(b.Value.Lat, b.Value.Lon), 60);
+        else if (_db.FindAirport(CurrentAirport) is { } a) MapView.CentreOn(new MapPoint(a.Lat, a.Lon));
+    }
+
+    // ---------- hangar ----------
+
+    private bool CanUseHangar(object? _) => Ready && !FlightActive;
+
+    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    private void RentAircraft(object? row)
+    {
+        if (row is not CatalogRow t) return;
+        HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.RentPerHour:N0} cr per block hour plus fuel.");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    private void BuyAircraft(object? row)
+    {
+        if (row is not CatalogRow t) return;
+        if (!Confirm($"Buy a new {t.Name} for {t.Price:N0} cr? It will be delivered to {CurrentAirport}.")) return;
+        HangarResult(_hangar.Buy(_pilotId, t.Id), $"Bought a {t.Name} for {t.Price:N0} cr.");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    private void UseAircraft(object? row)
+    {
+        if (row is not FleetRow a) return;
+        if (a.HasCrew) { AddLog($"{a.CrewName} flies {a.Registration}. Take them off it in the Company tab to fly it yourself."); return; }
+        _hangar.SetActive(_pilotId, a.AircraftId);
+        HangarResult(null, $"Now flying {a.Registration} {a.Name}.");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    private void RepairAircraft(object? row)
+    {
+        if (row is not FleetRow a) return;
+        if (a.IsRented) { AddLog("Rentals are maintained by their owner."); return; }
+        if (a.RepairCost <= 0) { AddLog($"{a.Registration} doesn't need any work."); return; }
+        if (!Confirm($"Repair {a.Registration} from {a.ConditionPct:F0} % to 100 % for {a.RepairCost:N0} cr?")) return;
+        HangarResult(_hangar.Repair(_pilotId, a.AircraftId), $"{a.Registration} repaired for {a.RepairCost:N0} cr.");
+    }
+
+    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    private void ReleaseAircraft(object? row)
+    {
+        if (row is not FleetRow a) return;
+        var question = a.IsRented
+            ? $"Return the rented {a.Registration} {a.Name}?"
+            : $"Sell {a.Registration} {a.Name} for {a.SaleValue:N0} cr? This can't be undone.";
+        if (!Confirm(question)) return;
+        HangarResult(_hangar.Release(_pilotId, a.AircraftId),
+            a.IsRented ? $"Returned {a.Registration}." : $"Sold {a.Registration} for {a.SaleValue:N0} cr.");
+    }
+
+    private bool CanTrain(object? row) => CanUseHangar(row) && row is LicenseRow { Held: false };
+
+    [RelayCommand(CanExecute = nameof(CanTrain))]
+    private void TrainLicense(object? row)
+    {
+        if (row is not LicenseRow l || l.Held) return;
+        if (l.Cost > 0 && !Confirm($"Train for the {l.Name} license for {l.Cost:N0} cr?")) return;
+        HangarResult(_hangar.BuyLicense(_pilotId, l.Code), $"You now hold the {l.Name} license.");
+    }
+
+    private void HangarResult(string? error, string success)
+    {
+        if (error is not null)
+        {
+            AddLog(error);
+            MessageBox.Show(error, "KilicFly", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        AddLog(success);
+        RefreshPilot();
+        RefreshBoard();
+    }
+
+    private static bool Confirm(string question) =>
+        MessageBox.Show(question, "KilicFly", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+
+    private static FlightAircraft ToFlightAircraft(FleetRow a) => new(a.AircraftId, a.Registration, a.ToType(), a.IsRented);
+
+    private void RefreshHangar()
+    {
+        Fleet.Clear();
+        foreach (var a in _hangar.Fleet(_pilotId)) Fleet.Add(a);
+        _activeAircraft = Fleet.FirstOrDefault(a => a.IsActive);
+        AircraftText = _activeAircraft?.Summary ?? "None yet: rent or buy one in the Hangar tab";
+
+        var held = _db.Licenses(_pilotId).ToHashSet();
+        Catalog.Clear();
+        foreach (var t in _hangar.Catalog().Where(t => held.Contains(t.License))) Catalog.Add(t);
+        Standings.Clear();
+        foreach (var r in _reputation.All(_pilotId)) Standings.Add(r);
+        LicenseList.Clear();
+        foreach (var l in _hangar.Licenses(_pilotId)) LicenseList.Add(l);
+        HangarTitle = $"Aircraft you can rent or buy with your licenses ({string.Join(", ", held.OrderBy(HangarRules.LicenseOrder))}). Rentals and purchases happen at {CurrentAirport}.";
+    }
+
+    partial void OnFlightActiveChanged(bool value) => NotifyHangarCommands();
+    partial void OnReadyChanged(bool value) => NotifyHangarCommands();
+
+    private void NotifyHangarCommands()
+    {
+        RentAircraftCommand.NotifyCanExecuteChanged();
+        BuyAircraftCommand.NotifyCanExecuteChanged();
+        UseAircraftCommand.NotifyCanExecuteChanged();
+        RepairAircraftCommand.NotifyCanExecuteChanged();
+        ReleaseAircraftCommand.NotifyCanExecuteChanged();
+        TrainLicenseCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanAbort() => FlightActive;
+
+    [RelayCommand(CanExecute = nameof(CanAbort))]
+    private void AbortFlight()
+    {
+        if (MessageBox.Show("Cancel this flight? It will be logged as aborted with no pay.", "KilicFly",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+            _session.AbortFlight();
+    }
+
+    [RelayCommand]
+    private void DismissResult() => HasResult = false;
+
+    // ---------- internals ----------
+
+    private sealed record Box(Telemetry Value);
+    private Box? _latestBox;
+
+    private async Task InitialiseAsync()
+    {
+        if (_db.AirportCount() == 0)
+        {
+            var folder = FindCsvFolder();
+            if (folder is null)
+            {
+                SetupText = "Airport data missing: put OurAirports airports.csv and runways.csv next to KilicFly.exe and restart.";
+                return;
+            }
+            SetupText = $"Importing airports from {folder} ...";
+            var (a, r) = await Task.Run(() => new AirportImporter(_db).Import(
+                Path.Combine(folder, "airports.csv"), Path.Combine(folder, "runways.csv")));
+            SetupText = $"Imported {a:N0} airports and {r:N0} runways.";
+        }
+        if (_db.NavaidCount() == 0 && FindCsvFolder() is { } navFolder && File.Exists(Path.Combine(navFolder, "navaids.csv")))
+        {
+            var n = await Task.Run(() => new AirportImporter(_db).ImportNavaids(Path.Combine(navFolder, "navaids.csv")));
+            SetupText = $"Imported {n:N0} navaids for flight plans.";
+        }
+
+        _logbook.CloseAbandoned();
+        _jobs.FailAbandoned();
+        _pilotId = _db.EnsurePilot(Environment.UserName, "LTBA");
+        RandomFailures = _db.GetSetting("random_failures") == "1";
+        AutoLoad = _db.GetSetting("auto_payload") != "0";
+        AutoFuel = _db.GetSetting("auto_fuel") != "0";
+        SimBriefUser = _db.GetSetting("simbrief_user") ?? "";
+        RefreshPilot();
+        Departure = CurrentAirport;
+        if (_db.FindAirport(CurrentAirport) is { } home) MapView.CentreOn(new MapPoint(home.Lat, home.Lon), 300);
+        Ready = true;
+        RefreshBoard();
+        _session.Start();
+        CompanyTick();
+        _companyTimer.Start();
+    }
+
+    /// <summary>Looks for the OurAirports CSVs next to the exe and in the folders above it (the repo root).</summary>
+    private static string? FindCsvFolder()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "airports.csv")) && File.Exists(Path.Combine(dir.FullName, "runways.csv")))
+                return dir.FullName;
+        return null;
+    }
+
+    private void RefreshPilot()
+    {
+        // Buying an aircraft or founding a company can unlock achievements too (and old careers get theirs on first start).
+        foreach (var a in _career.CheckAchievements(_pilotId))
+            AddLog($"\U0001F3C6 Achievement: {a.Title} (+{a.RewardCr:N0} cr, +{a.RewardXp} XP)");
+        var p = _db.GetPilot(_pilotId);
+        if (p is null) return;
+        var rank = Ranks.For(p.Xp);
+        var next = Ranks.Next(p.Xp);
+        PilotName = p.Name;
+        RankTitle = rank.Title;
+        XpText = next is null ? $"{p.Xp:N0} XP (top rank)" : $"{p.Xp:N0} / {next.MinXp:N0} XP to {next.Title}";
+        RankProgress = next is null ? 1 : (double)(p.Xp - rank.MinXp) / (next.MinXp - rank.MinXp);
+        CashText = $"{p.Cash:N0} cr";
+        HoursText = $"{p.TotalHours:F1} h";
+        CurrentAirport = p.CurrentIcao;
+        RefreshHangar();
+        RefreshCompany();
+        RefreshCareer();
+
+        Logbook.Clear();
+        foreach (var row in _logbook.Recent(_pilotId)) Logbook.Add(row);
+    }
+
+    private void RefreshLive()
+    {
+        var box = Volatile.Read(ref _latestBox);
+        if (box is null) return;
+        var t = box.Value;
+        Aircraft = t.AircraftTitle;
+        Altitude = $"{t.AltitudeFt:N0} ft";
+        Agl = $"{t.AltAglFt:N0} ft";
+        GroundSpeed = $"{t.GroundSpeedKts:F0} kt";
+        VerticalSpeed = $"{t.VerticalSpeedFpm:+0;-0;0} fpm";
+        Fuel = $"{t.FuelLbs:N0} lb";
+        Payload = $"{t.PayloadLbs:N0} lb";
+        GForce = $"{t.GForce:F2} G";
+        OnGround = t.OnGround;
+        if (t.Lat != 0 || t.Lon != 0)
+            MapView.UpdateAircraft(new MapPoint(t.Lat, t.Lon), t.HeadingTrue, _session.FlightActive);
+        ParkingBrake = t.ParkingBrake;
+        EnginesRunning = t.AnyEngineRunning;
+
+        if (_session.FlightActive)
+        {
+            Phase = _session.Phase?.ToString() ?? "";
+            WaitingFor = _session.WaitingFor ?? "";
+            if (HasCurrentJob) UpdateDeadline();
+        }
+    }
+
+    private void ShowCurrentJob(string title, string detail)
+    {
+        CurrentJobTitle = title;
+        CurrentJobDetail = detail;
+        UpdateDeadline();
+        HasCurrentJob = true;
+    }
+
+    /// <summary>Time left on a job with a deadline; refreshed with the live numbers.</summary>
+    private void UpdateDeadline()
+    {
+        if (_activeDeadlineUtc is not { } due) { CurrentJobDeadline = ""; return; }
+        var left = due - DateTime.UtcNow;
+        CurrentJobDeadline = left > TimeSpan.Zero
+            ? $"Time left {(int)left.TotalHours}:{left.Minutes:00} \u00b7 park by {due.ToLocalTime():HH:mm}"
+            : $"Late by {(int)(-left).TotalHours}:{(-left).Minutes:00} \u00b7 pay will be halved";
+    }
+
+    private void OnFinished(FlightOutcome o)
+    {
+        FlightActive = false;
+        HasCurrentJob = false;
+        var r = o.Report;
+        var s = o.Score;
+        string? standingLine = null;
+        var jobDelivered = false;
+        if (_activeJobId is { } jobId)
+        {
+            var delivered = o.Phase == FlightPhase.Completed && !r.Diverted;
+            jobDelivered = delivered;
+            _jobs.Finish(jobId, delivered);
+            var change = Reputation.Change(delivered, s.Score,
+                late: _activeDeadlineUtc is { } due && r.BlockOnUtc > due,
+                hardLanding: r.LandingVsFpm < Scorer.HardLandingFpm,
+                aborted: o.Phase == FlightPhase.Aborted);
+            var depRep = _reputation.Apply(_pilotId, r.DepartureIcao, change, delivered);
+            var arrRep = _reputation.Apply(_pilotId, r.PlannedArrivalIcao, change / 2, delivered);
+            standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}, {r.PlannedArrivalIcao} {change / 2:+0.#;-0.#;0} \u2192 {arrRep:F0}";
+            _activeJobId = null;
+            _activeDeadlineUtc = null;
+        }
+        Phase = o.Phase.ToString();
+        WaitingFor = "Flight finished. Start the next one when you're ready.";
+
+        ResultTitle = o.Phase switch
+        {
+            FlightPhase.Completed when r.Diverted => $"Diverted: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao ?? "?"}",
+            FlightPhase.Completed => $"Completed: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao}",
+            _ => $"{o.Phase}: {r.DepartureIcao} \u2192 {r.PlannedArrivalIcao}",
+        };
+
+        var costs = o.Charges.Sum(c => c.Amount);
+        var lines = new List<string>
+        {
+            $"Score {s.Score}/100    Payout {s.Payout:N0} cr    Costs {costs:N0} cr    Net {s.Payout - costs:+#,0;-#,0;0} cr    XP {s.Xp}",
+            $"Block {r.BlockMinutes:F0} min, air {r.AirMinutes:F0} min, {r.DistanceFlownNm:F0} nm, fuel used {r.FuelUsedLbs:F0} lb",
+        };
+        if (r.LandingVsFpm is { } vs)
+            lines.Add($"Landing {vs:F0} fpm ({Scorer.Classify(vs)}{(r.SimTouchdownFpm is { } sv ? $", sim says {sv:F0}" : "")}), {r.LandingG:F2} G, {r.Bounces} bounce(s)");
+        lines.AddRange(s.Lines.Select(l => $"{l.Points,4:+0;-0}  {l.Reason}"));
+        if (standingLine is not null) lines.Add(standingLine);
+        if (o.Failure is { } fail) lines.Add($"Failure in flight: {fail.Name}");
+        if (o.Aircraft is { } ac)
+        {
+            lines.Add("");
+            lines.Add($"{ac.Registration} {ac.Type.Name}{(ac.Rented ? " (rented)" : $": condition -{o.ConditionLoss:F1} %")}");
+            lines.AddRange(o.Charges.Select(c => $"{-c.Amount,8:#,0}  {c.Note}"));
+        }
+        lines.AddRange(s.Warnings.Select(w => $"\u26a0 {w}"));
+        if (o.Aircraft is { } flown && !string.IsNullOrWhiteSpace(r.AircraftTitle) && !flown.Type.MatchesTitle(r.AircraftTitle))
+            lines.Add($"\u26a0 You flew the sim's \"{r.AircraftTitle}\", but {flown.Registration} is a {flown.Type.Name}. No penalty yet.");
+        var career = RecordCareer(o, jobDelivered).ToList();
+        if (career.Count > 0) { lines.Add(""); lines.AddRange(career); }
+        _activeJobKind = null;
+        ResultBody = string.Join(Environment.NewLine, lines);
+        HasResult = true;
+
+        RefreshPilot();
+        Departure = CurrentAirport;
+        Arrival = "";
+        PayloadLbs = "";
+        RefreshBoard();
+    }
+
+    private void AddLog(string m)
+    {
+        Events.Insert(0, $"{DateTime.Now:HH:mm:ss}  {m}");
+        while (Events.Count > 200) Events.RemoveAt(Events.Count - 1);
+    }
+
+    public void Dispose()
+    {
+        _uiTimer.Stop();
+        _companyTimer.Stop();
+        _session.Dispose();
+    }
+}
+
+public sealed record AircraftChoice(long Id, string Text);
+
+public sealed class AchievementView(Achievement a, CareerStats stats, string? unlockedUtc)
+{
+    public string Mark => Unlocked ? "\u2605" : "\u2606";
+    public string Title => a.Title;
+    public string Description => a.Description;
+    public bool Unlocked => unlockedUtc is not null;
+    public double Percent => Unlocked ? 100 : 100 * a.Progress(stats) / a.Target;
+    public int RewardCr => a.RewardCr;
+    public string RewardText => $"{a.RewardCr:N0} cr \u00b7 {a.RewardXp:N0} XP";
+    public string ProgressText => Unlocked ? "Done" : $"{a.Progress(stats):N0} / {a.Target:N0}";
+    public string UnlockedText => DateTime.TryParse(unlockedUtc, null, System.Globalization.DateTimeStyles.AssumeUniversal, out var d)
+        ? d.ToLocalTime().ToString("d MMM yyyy") : "";
+}

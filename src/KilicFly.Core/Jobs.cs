@@ -1,0 +1,167 @@
+namespace KilicFly.Core;
+
+public enum JobKind { Cargo, Charter, Bush, Medical }
+
+/// <summary>
+/// What a license lets you fly, as one representative aircraft class. Used to size jobs until the
+/// hangar exists; then the owned or rented airframe's own numbers replace it.
+/// </summary>
+public sealed record AircraftClass(
+    string License, string Name, int MaxPayloadLbs, int Seats, int RangeNm, int CruiseKts, int MinRunwayFt, bool UnpavedOk);
+
+public static class AircraftClasses
+{
+    public static readonly IReadOnlyList<AircraftClass> All =
+    [
+        new("SEP", "Single-engine piston (C172 class)", 800, 3, 500, 115, 1600, true),
+        new("MEP", "Twin piston (Baron class)", 1_200, 5, 900, 180, 2_500, false),
+        new("TP", "Turboprop (Caravan / King Air class)", 2_500, 9, 1_100, 240, 2_500, true),
+        new("RJ", "Regional jet (CRJ class)", 12_000, 70, 1_500, 430, 5_500, false),
+        new("AL", "Airliner (A320 class)", 40_000, 180, 3_000, 450, 6_500, false),
+    ];
+
+    /// <summary>The most capable class the pilot holds a license for (SEP if none).</summary>
+    public static AircraftClass Best(IEnumerable<string> licenses)
+    {
+        var held = licenses.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return All.LastOrDefault(c => held.Contains(c.License)) ?? All[0];
+    }
+}
+
+/// <summary>A possible destination, with the runway facts the generator filters on.</summary>
+public sealed record JobAirport(string Icao, string Name, double Lat, double Lon, string Type, int? LongestRunwayFt, bool Paved);
+
+public sealed record JobOffer(
+    JobKind Kind,
+    string Dep,
+    string Arr,
+    double DistanceNm,
+    int PayloadLbs,
+    int Pax,
+    string Description,
+    int Reward,
+    int Xp,
+    int? TimeLimitMin,
+    DateTime ExpiresUtc,
+    string License);
+
+/// <summary>Generates contracts from one airport. Pure and seedable, so it is fully unit-tested.</summary>
+public static class JobGenerator
+{
+    private static readonly string[] CargoItems = ["Machine parts", "Mail", "Electronics", "Fresh produce", "Spare parts", "Textiles", "Documents"];
+    private static readonly string[] BushItems = ["Camp supplies", "Fuel drums", "Survey equipment", "Food supplies", "Building materials"];
+    private static readonly string[] MedicalItems = ["Patient transfer", "Organ transport", "Blood supplies", "Medical team"];
+
+    public const int PassengerLbs = 190; // passenger plus bags
+
+    public static IReadOnlyList<JobOffer> Generate(
+        AirportRef origin, IReadOnlyList<JobAirport> candidates, AircraftClass ac, int rank, int count, Random rng, DateTime nowUtc,
+        double payMultiplier = 1)
+    {
+        // Every destination the aircraft can physically use, with its distance.
+        var usable = candidates
+            .Where(a => !a.Icao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase))
+            .Where(a => a.LongestRunwayFt >= ac.MinRunwayFt && (a.Paved || ac.UnpavedOk))
+            .Select(a => (a, nm: Geo.DistanceNm(origin.Lat, origin.Lon, a.Lat, a.Lon)))
+            .ToList();
+
+        var offers = new List<JobOffer>();
+        var used = new HashSet<(JobKind, string)>();
+        for (var attempt = 0; offers.Count < count && attempt < count * 10; attempt++)
+        {
+            var kind = PickKind(rng);
+            var (minNm, maxNm) = kind switch
+            {
+                JobKind.Cargo => (25.0, ac.RangeNm * 0.8),
+                JobKind.Charter => (25.0, ac.RangeNm * 0.7),
+                JobKind.Bush => (10.0, Math.Min(150, ac.RangeNm * 0.5)),
+                _ => (15.0, Math.Min(200, ac.RangeNm * 0.4)),
+            };
+
+            var pool = usable.Where(x => x.nm >= minNm && x.nm <= maxNm && kind switch
+            {
+                JobKind.Bush => x.a.Type == "small_airport" && (!x.a.Paved || x.a.LongestRunwayFt < 3_500),
+                JobKind.Charter => x.a.Type is "medium_airport" or "large_airport",
+                JobKind.Medical => x.a.Type is "medium_airport" or "large_airport" or "small_airport",
+                _ => true,
+            }).ToList();
+            if (pool.Count == 0) continue;
+
+            // Far airports vastly outnumber near ones, so a uniform pick is mostly long legs. Aim at a
+            // distance skewed short (u squared), then pick among the five airports closest to it.
+            var target = minNm + (maxNm - minNm) * Math.Pow(rng.NextDouble(), 2);
+            var near = pool.OrderBy(x => Math.Abs(x.nm - target)).Take(5).ToList();
+            var (dest, nm) = near[rng.Next(near.Count)];
+            if (!used.Add((kind, dest.Icao))) continue;
+
+            int payload, pax = 0;
+            string desc;
+            double load;
+            switch (kind)
+            {
+                case JobKind.Charter:
+                    pax = rng.Next(1, ac.Seats + 1);
+                    payload = Math.Min(ac.MaxPayloadLbs, pax * PassengerLbs);
+                    desc = pax == 1 ? "1 passenger" : $"{pax} passengers";
+                    load = (double)pax / ac.Seats;
+                    break;
+                case JobKind.Bush:
+                    payload = Round10(ac.MaxPayloadLbs * (0.3 + 0.4 * rng.NextDouble()));
+                    desc = BushItems[rng.Next(BushItems.Length)];
+                    load = (double)payload / ac.MaxPayloadLbs;
+                    break;
+                case JobKind.Medical:
+                    payload = Math.Min(ac.MaxPayloadLbs, Round10(250 + 150 * rng.NextDouble()));
+                    desc = MedicalItems[rng.Next(MedicalItems.Length)];
+                    load = 1; // urgency, not weight, drives the price
+                    break;
+                default:
+                    payload = Round10(ac.MaxPayloadLbs * (0.4 + 0.6 * rng.NextDouble()));
+                    desc = CargoItems[rng.Next(CargoItems.Length)];
+                    load = (double)payload / ac.MaxPayloadLbs;
+                    break;
+            }
+
+            // Specials: an urgent shipment (1.5x, time limit) or a VIP charter (2x, time limit).
+            var special = rng.NextDouble();
+            var urgent = kind == JobKind.Cargo && special < 0.12;
+            var vip = kind == JobKind.Charter && special < 0.10;
+            if (urgent) desc = $"URGENT {desc}";
+            if (vip) desc = $"VIP {desc}";
+
+            var kindMult = KindMultiplier(kind) * (urgent ? 1.5 : vip ? 2.0 : 1.0);
+            var rankMult = 1 + 0.05 * (Math.Max(1, rank) - 1);
+            var reward = Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * kindMult * rankMult * CapacityMultiplier(ac) * payMultiplier);
+            var xp = (int)Math.Round((30 + nm * 0.8) * kindMult);
+            int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 15) : null;
+
+            offers.Add(new JobOffer(kind, origin.Icao, dest.Icao, Math.Round(nm, 1), payload, pax, desc, reward, xp, limit,
+                nowUtc.AddHours(urgent || vip ? 1 + rng.Next(3) : 4 + rng.Next(21)), ac.License));
+        }
+        return offers;
+    }
+
+    /// <summary>
+    /// Bigger aircraft carry more and cost far more per hour, so their contracts pay more: 1.0 for a
+    /// C172-sized load (800 lb), about 19x for an A320 or 737, so every class stays profitable after rent.
+    /// </summary>
+    public static double CapacityMultiplier(AircraftClass ac) => Math.Pow(Math.Max(200, ac.MaxPayloadLbs) / 800.0, 0.75);
+
+    public static double KindMultiplier(JobKind kind) => kind switch
+    {
+        JobKind.Charter => 1.2,
+        JobKind.Bush => 1.5,
+        JobKind.Medical => 1.7,
+        _ => 1.0,
+    };
+
+    private static JobKind PickKind(Random rng) => rng.Next(100) switch
+    {
+        < 40 => JobKind.Cargo,
+        < 70 => JobKind.Charter,
+        < 85 => JobKind.Bush,
+        _ => JobKind.Medical,
+    };
+
+    private static int Round10(double v) => (int)(Math.Round(v / 10) * 10);
+}

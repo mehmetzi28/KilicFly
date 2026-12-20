@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/KilicFly.Core/KilicFly.Core.csproj" />
+    <Project Path="src/KilicFly.Data/KilicFly.Data.csproj" />
+    <Project Path="src/KilicFly.Sim/KilicFly.Sim.csproj" />
+    <Project Path="src/KilicFly.App/KilicFly.App.csproj" />
+    <Project Path="src/KilicFly.Probe/KilicFly.Probe.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/KilicFly.Tests/KilicFly.Tests.csproj" />
+  </Folder>
+</Solution>
