@@ -654,6 +654,50 @@
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>
+                        <TabItem Header="CHEATS">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                                <StackPanel Margin="0,10,6,0" MaxWidth="640" HorizontalAlignment="Left">
+                                    <TextBlock Text="Cheats change your career straight away. Money from cheats shows as Cheats in the Finance tab and doesn't count as income." 
+                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+                                    <TextBlock Text="MONEY AND XP" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Credits" Width="110" VerticalAlignment="Center"/>
+                                        <Button DockPanel.Dock="Right" Content="Add money" Command="{Binding CheatAddCashCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                        <TextBox Text="{Binding CheatCash, UpdateSourceTrigger=PropertyChanged}" ToolTip="A negative number takes money away"/>
+                                    </DockPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="XP" Width="110" VerticalAlignment="Center"/>
+                                        <Button DockPanel.Dock="Right" Content="Add XP" Command="{Binding CheatAddXpCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                        <TextBox Text="{Binding CheatXp, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </DockPanel>
+                                    <WrapPanel Margin="0,0,0,16">
+                                        <Button Content="Next rank" Command="{Binding CheatNextRankCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                        <Button Content="Write off all loans" Command="{Binding CheatClearLoansCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="AIRCRAFT AND LICENSES" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                                    <WrapPanel Margin="0,0,0,16">
+                                        <Button Content="Repair all my aircraft" Command="{Binding CheatRepairCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                        <Button Content="Unlock every license" Command="{Binding CheatLicensesCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                    </WrapPanel>
+
+                                    <TextBlock Text="JOBS AND PLACES" Style="{StaticResource Label}" Margin="0,0,0,6"/>
+                                    <WrapPanel Margin="0,0,0,6">
+                                        <Button Content="New job board here" Command="{Binding CheatNewBoardCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                        <Button Content="Max standing here" Command="{Binding CheatReputationCommand}" Padding="12,4" Margin="0,0,8,6"
+                                                ToolTip="Standing 100 with this airport's customers: the biggest board and the best pay"/>
+                                    </WrapPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Jump to (ICAO)" Width="110" VerticalAlignment="Center"/>
+                                        <Button DockPanel.Dock="Right" Content="Jump" Command="{Binding CheatJumpCommand}" Padding="12,3" Margin="8,0,0,0"
+                                                ToolTip="Moves you and your active aircraft there, in any mode"/>
+                                        <TextBox Text="{Binding CheatAirport, UpdateSourceTrigger=PropertyChanged}" CharacterCasing="Upper" MaxLength="8"/>
+                                    </DockPanel>
+                                    <TextBlock Text="Cheats that move or change aircraft are off during a flight." Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
                     </TabControl>
                 </Border>
 

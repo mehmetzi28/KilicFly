@@ -69,6 +69,7 @@ public static class Ledger
         "ai_payout" or "ai_job" => "AI pilot jobs",
         "ai_fuel" => "AI pilot fuel",
         "achievement" => "Achievements",
+        "cheat" => "Cheats",
         "daily_goal" => "Daily goals",
         "loan" => "Loans taken",
         "loan_payment" => "Loan payments",

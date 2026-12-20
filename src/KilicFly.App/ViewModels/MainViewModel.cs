@@ -23,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly CompanyRepository _company;
     private readonly CareerRepository _career;
     private readonly FinanceRepository _finance;
+    private readonly CheatRepository _cheats;
     private readonly WeatherService _weather = new();
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private SimBriefPlan? _simBrief;
@@ -46,6 +47,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _reputation = new ReputationRepository(_db);
         _career = new CareerRepository(_db);
         _finance = new FinanceRepository(_db);
+        _cheats = new CheatRepository(_db);
         _company = new CompanyRepository(_db);
         _operations = new CompanyOperations(_db);
         _companyTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => CompanyTick(), _ui);
@@ -122,7 +124,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private string _departure = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(WeatherCommand))] private string _arrival = "";
     [ObservableProperty] private string _payloadLbs = "";
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(JumpCommand))]
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(JumpCommand),
+        nameof(CheatLicensesCommand), nameof(CheatRepairCommand), nameof(CheatReputationCommand), nameof(CheatNewBoardCommand), nameof(CheatJumpCommand))]
     private bool _flightActive;
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private bool _ready;
 
@@ -544,6 +547,87 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshBoard();
         MapView.CentreOn(new MapPoint(dest.Lat, dest.Lon), 300);
         AddLog($"Jumped to {dest.Icao}{(aircraft is null ? "" : $" with {_activeAircraft!.Registration}")}. Move your aircraft there in the sim too.");
+    }
+
+    // ---------- cheats ----------
+
+    [ObservableProperty] private string _cheatCash = "100000";
+    [ObservableProperty] private string _cheatXp = "1000";
+    [ObservableProperty] private string _cheatAirport = "";
+
+    private static bool TryNumber(string text, out long value) =>
+        long.TryParse(text.Replace(",", "").Replace(".", "").Replace(" ", "").Trim(), out value);
+
+    private void Cheated(string what)
+    {
+        AddLog($"Cheat: {what}");
+        RefreshPilot();
+        if (!FlightActive) RefreshBoard();
+    }
+
+    private bool NotFlying() => !FlightActive;
+
+    [RelayCommand]
+    private void CheatAddCash()
+    {
+        if (!TryNumber(CheatCash, out var amount) || amount == 0) { AddLog("Type an amount of credits (negative takes money away)."); return; }
+        _cheats.AddCash(_pilotId, amount);
+        Cheated($"{amount:+#,0;-#,0} cr.");
+    }
+
+    [RelayCommand]
+    private void CheatAddXp()
+    {
+        if (!TryNumber(CheatXp, out var xp) || xp == 0) { AddLog("Type an amount of XP."); return; }
+        _cheats.AddXp(_pilotId, (int)Math.Clamp(xp, -10_000_000, 10_000_000));
+        Cheated($"{xp:+#,0;-#,0} XP.");
+    }
+
+    [RelayCommand]
+    private void CheatNextRank()
+    {
+        if (!_cheats.NextRank(_pilotId)) { AddLog("You already have the top rank."); return; }
+        Cheated("promoted to the next rank.");
+    }
+
+    [RelayCommand(CanExecute = nameof(NotFlying))]
+    private void CheatLicenses() => Cheated(_cheats.AllLicenses(_pilotId) is var n and > 0 ? $"{n} new license(s)." : "you already hold every license.");
+
+    [RelayCommand(CanExecute = nameof(NotFlying))]
+    private void CheatRepair() => Cheated(_cheats.RepairAll(_pilotId) is var n and > 0 ? $"{n} aircraft repaired to 100 %." : "nothing needed repairs.");
+
+    [RelayCommand]
+    private void CheatClearLoans() => Cheated(_cheats.ClearLoans(_pilotId, DateTime.UtcNow) is var n and > 0 ? $"{n} loan(s) written off." : "no open loans.");
+
+    [RelayCommand(CanExecute = nameof(NotFlying))]
+    private void CheatReputation()
+    {
+        if (CurrentAirport.Length == 0) return;
+        _cheats.MaxReputation(_pilotId, CurrentAirport);
+        _cheats.NewBoard(CurrentAirport);
+        Cheated($"standing 100 at {CurrentAirport} (bigger board, best pay).");
+    }
+
+    [RelayCommand(CanExecute = nameof(NotFlying))]
+    private void CheatNewBoard()
+    {
+        if (CurrentAirport.Length == 0) return;
+        ClearPicked();
+        Cheated($"{_cheats.NewBoard(CurrentAirport)} old offers at {CurrentAirport} replaced with new ones.");
+    }
+
+    /// <summary>Moves you, and your active aircraft unless an AI pilot flies it, to any airport, in every mode.</summary>
+    [RelayCommand(CanExecute = nameof(NotFlying))]
+    private void CheatJump()
+    {
+        var dest = _db.FindAirport(CheatAirport.Trim());
+        if (dest is null) { AddLog($"Unknown airport: {CheatAirport}"); return; }
+        var aircraft = _activeAircraft is { HasCrew: false } a ? a.AircraftId : (long?)null;
+        _db.Jump(_pilotId, dest.Icao, aircraft);
+        Departure = dest.Icao;
+        ClearPicked();
+        MapView.CentreOn(new MapPoint(dest.Lat, dest.Lon), 300);
+        Cheated($"jumped to {dest.Icao}{(aircraft is null ? "" : $" with {_activeAircraft!.Registration}")}. Move your aircraft there in the sim too.");
     }
 
     // ---------- weather ----------

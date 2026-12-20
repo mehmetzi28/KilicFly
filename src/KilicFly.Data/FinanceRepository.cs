@@ -25,7 +25,7 @@ public sealed class FinanceRepository(Database db)
             var toUtc = DateTime.SpecifyKind(to, DateTimeKind.Local).ToUniversalTime();
             var r = c.QuerySingle<WeekRow>(
                 """
-                SELECT COALESCE(SUM(CASE WHEN amount > 0 AND kind NOT IN ('grant','loan') THEN amount END), 0) AS Income,
+                SELECT COALESCE(SUM(CASE WHEN amount > 0 AND kind NOT IN ('grant','loan','cheat') THEN amount END), 0) AS Income,
                        COALESCE(-SUM(CASE WHEN amount < 0 THEN amount END), 0) AS Costs
                 FROM transactions WHERE pilot_id = @pilotId AND t_utc >= @from AND t_utc < @to
                 """, new { pilotId, from = fromUtc.ToString(TimeFormat), to = toUtc.ToString(TimeFormat) });
