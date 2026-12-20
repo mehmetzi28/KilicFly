@@ -24,8 +24,9 @@ public static class Scorer
         _ => LandingRating.Damaging,
     };
 
-    public static ScoreResult Score(FlightReport r, FlightPlan plan, int reward, int xpReward)
+    public static ScoreResult Score(FlightReport r, FlightPlan plan, int reward, int xpReward, ScoringRules? rules = null)
     {
+        rules ??= ScoringRules.Normal;
         var lines = new List<ScoreLine>();
         void Add(string why, int pts) { if (pts != 0) lines.Add(new ScoreLine(why, pts)); }
 
@@ -47,7 +48,8 @@ public static class Scorer
         Add($"Overspeed {r.OverspeedSeconds:F0} s", -Math.Min(30, (int)r.OverspeedSeconds));
         Add($"Stall warning {r.StallSeconds:F0} s", -Math.Min(15, (int)(r.StallSeconds / 2)));
         Add("Taxied before boarding finished", r.LeftBeforeBoardingComplete ? -10 : 0);
-        Add($"Sim rate up to {r.MaxSimRate:F0}x", r.MaxSimRate > 4 ? -20 : 0);
+        Add($"Sim rate up to {r.MaxSimRate:F0}x", r.MaxSimRate > rules.MaxSimRate ? -rules.SimRatePenalty : 0);
+        Add("Fuel consumption off", r.FuelNotTracked ? -rules.FuelOffPenalty : 0);
 
         if (plan.ExpectedPayloadLbs > 0)
         {

@@ -41,9 +41,9 @@ public static class Failures
     /// Rolls whether this flight gets a failure and when. Engine failures only on multi-engine aircraft,
     /// and only after 5 airborne minutes, so there is always height to work with.
     /// </summary>
-    public static FailurePlan? Plan(Random rng, double conditionPct, bool multiEngine, double expectedAirMinutes)
+    public static FailurePlan? Plan(Random rng, double conditionPct, bool multiEngine, double expectedAirMinutes, double chanceFactor = 1)
     {
-        if (rng.NextDouble() >= Chance(conditionPct)) return null;
+        if (rng.NextDouble() >= Chance(conditionPct) * chanceFactor) return null;
         FailureKind[] pool = multiEngine
             ? [FailureKind.PitotBlockage, FailureKind.StaticPortBlockage, FailureKind.VacuumFailure, FailureKind.ElectricalFailure, FailureKind.EngineFailure]
             : [FailureKind.PitotBlockage, FailureKind.StaticPortBlockage, FailureKind.VacuumFailure, FailureKind.ElectricalFailure];

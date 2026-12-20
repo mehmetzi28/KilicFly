@@ -22,10 +22,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly ReputationRepository _reputation;
     private readonly CompanyRepository _company;
     private readonly CareerRepository _career;
+    private readonly FinanceRepository _finance;
     private static readonly System.Net.Http.HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private SimBriefPlan? _simBrief;
     private string? _simBriefPln;
     private JobKind? _activeJobKind;
+    private GameMode _mode = GameModes.Normal;
     private readonly CompanyOperations _operations;
     private readonly DispatcherTimer _companyTimer;
     private const int PilotAllowanceLbs = 170; // the sim counts the pilot as payload
@@ -42,6 +44,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _hangar = new HangarRepository(_db);
         _reputation = new ReputationRepository(_db);
         _career = new CareerRepository(_db);
+        _finance = new FinanceRepository(_db);
         _company = new CompanyRepository(_db);
         _operations = new CompanyOperations(_db);
         _companyTimer = new DispatcherTimer(TimeSpan.FromSeconds(30), DispatcherPriority.Background, (_, _) => CompanyTick(), _ui);
@@ -80,6 +83,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _randomFailures;
     [ObservableProperty] private bool _hasCurrentJob;
     [ObservableProperty] private string _simBriefUser = "";
+    [ObservableProperty] private string _modeText = "";
+    [ObservableProperty] private string _financeSummary = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(LoanQuote))] private string _loanAmount = "25000";
+    [ObservableProperty] private string _loanLimitText = "";
+    public ObservableCollection<WeekRow> FinanceWeeks { get; } = [];
+    public ObservableCollection<KindRow> FinanceBreakdown { get; } = [];
+    public ObservableCollection<LedgerRow> LedgerList { get; } = [];
+    public ObservableCollection<LoanRow> LoanList { get; } = [];
+
+    public string LoanQuote
+    {
+        get
+        {
+            if (!int.TryParse(LoanAmount.Replace(",", "").Replace(".", "").Trim(), out var amount) || amount <= 0) return "Type an amount in credits.";
+            var rate = Loans.WeeklyRate(_mode.Id);
+            var pay = Loans.WeeklyPayment(amount, rate);
+            return $"{Loans.TermWeeks} weekly payments of {pay:N0} cr ({rate:P1} interest a week), {pay * (long)Loans.TermWeeks - amount:N0} cr interest in total.";
+        }
+    }
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(JumpCommand))] private bool _canJump;
+    [ObservableProperty] private bool _failuresAllowed = true;
     [ObservableProperty] private string _careerSummary = "";
     [ObservableProperty] private string _dailyBonusText = "";
     [ObservableProperty] private string _passportTitle = "AIRPORT PASSPORT";
@@ -93,12 +117,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _autoFuel = true;
     [ObservableProperty] private string _fuelText = "";
 
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand))] private string _departure = "";
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand))] private string _departure = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand))] private string _arrival = "";
     [ObservableProperty] private string _payloadLbs = "";
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand))]
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(JumpCommand))]
     private bool _flightActive;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand))] private bool _ready;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand))] private bool _ready;
 
     [ObservableProperty] private string _phase = "No flight";
     [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
@@ -170,7 +194,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _activeJobId = null;
         _activeJobKind = null;
         _session.BeginFlight(_pilotId, plan, reward, xp, jobId: null, ac,
-            PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao));
+            PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao), _mode);
         ShowNewFlightOnMap(dep, arr);
         FlightActive = true;
         ShowCurrentJob($"FREE FLIGHT  {dep.Icao} \u2192 {arr.Icao}",
@@ -202,7 +226,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + job.PayloadLbs / 10, 60, 120));
         var plan = new FlightPlan(dep, arr, job.PayloadLbs + PilotAllowanceLbs, boarding, boarding,
-            DeadlineUtc: job.TimeLimitMin is { } m ? DateTime.UtcNow.AddMinutes(m) : null,
+            DeadlineUtc: job.TimeLimitMin is { } m ? DateTime.UtcNow.AddMinutes(m * _mode.DeadlineFactor) : null,
             DepartureRunways: _db.Runways(dep.Icao));
 
         HasResult = false;
@@ -214,7 +238,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Arrival = job.Arr;
         PayloadLbs = job.PayloadLbs.ToString();
         _session.BeginFlight(_pilotId, plan, (int)job.Reward, (int)job.Xp, job.Id, aircraft,
-            PlanFailure(_activeAircraft, job.DistanceNm), FuelFactor(dep.Icao));
+            PlanFailure(_activeAircraft, job.DistanceNm), FuelFactor(dep.Icao), _mode);
         ShowNewFlightOnMap(dep, arr);
         FlightActive = true;
         Jobs.Remove(job);
@@ -222,6 +246,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             $"{job.Description} \u00b7 {job.LoadText} \u00b7 {job.DistanceText} \u00b7 pays up to {job.RewardText} \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
 
         AddLog($"{job.KindText} job: {job.Description} to {job.Arr} ({job.ArrName}), {job.DistanceText}, pays up to {job.RewardText}.");
+        if (LandingFees.Fee(_db.AirportType(job.Arr), aircraft.Type) is var fee and > 0)
+            AddLog($"Landing fee at {job.Arr}: about {fee * _mode.CostFactor:N0} cr.");
         AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {aircraft.Type.RentPerHour:N0} cr per hour" : "")}. Fuel is charged at the end.");
         var fromSimBrief = _simBrief is { } sb && sb.Matches(job.Dep, job.Arr) && sb.RampFuelLbs > 0;
         var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, job.DistanceNm);
@@ -231,7 +257,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         else
             AddLog($"Load {job.LoadText} in the sim's payload menu. KilicFly expects about {job.PayloadLbs + PilotAllowanceLbs:N0} lb including you.");
         if (job.TimeLimitMin is { } limit)
-            AddLog($"Time limit {job.LimitText} from now: park at {job.Arr} by {DateTime.Now.AddMinutes(limit):HH:mm} or the pay is halved.");
+            AddLog($"Time limit {limit * _mode.DeadlineFactor:0} min from now: park at {job.Arr} by {DateTime.Now.AddMinutes(limit * _mode.DeadlineFactor):HH:mm} or the pay is halved.");
     }
 
     [RelayCommand]
@@ -246,7 +272,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var here = _activeAircraft is { } a && a.LocationIcao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase) ? a : null;
         var ac = here?.ToType().AsClass() ?? AircraftClasses.Best(_db.Licenses(_pilotId));
         var rep = _reputation.Get(_pilotId, origin.Icao);
-        _jobs.EnsureBoard(origin, ac, rank, Reputation.BoardSize(rep), payMultiplier: Reputation.PayMultiplier(rep));
+        _jobs.EnsureBoard(origin, ac, rank, Reputation.BoardSize(rep), payMultiplier: Reputation.PayMultiplier(rep) * _mode.PayFactor);
         var standing = $"Standing {rep:F0} ({Reputation.Label(rep)})";
         var fuelFactor = FuelFactor(origin.Icao);
         FuelText = $"Fuel at {origin.Icao} today: avgas {HangarRules.AvgasPerLb * fuelFactor:F2}, Jet A {HangarRules.JetAPerLb * fuelFactor:F2} cr/lb ({fuelFactor - 1:+0%;-0%;0%} vs usual)";
@@ -335,7 +361,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!Ready) return;
         IReadOnlyList<string> log;
-        try { log = _operations.Tick(_pilotId, DateTime.UtcNow, Random.Shared); }
+        try { log = [.. _operations.Tick(_pilotId, DateTime.UtcNow, Random.Shared), .. _finance.ProcessLoans(_pilotId, DateTime.UtcNow)]; }
         catch (Exception ex) { App.Log("Company tick", ex); return; }
         foreach (var m in log) AddLog(m);
         if (log.Count > 0)
@@ -383,6 +409,97 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         CompanyTitle = company is null
             ? $"Found a company to hire AI pilots who fly your owned aircraft in real time, even while KilicFly is closed. Costs {Company.FoundingCost:N0} cr and needs the rank {Ranks.All.First(r => r.Number == Company.MinRank).Title}."
             : $"{company.Name}: {AiPilots.Count} pilot(s), {AiPilots.Count(p => p.FlyingTo is not null)} flying, payroll {payroll:N0} cr a day. Last 50 flights earned {CompanyLog.Sum(l => l.Net):+#,0;-#,0;0} cr.";
+    }
+
+    // ---------- pilot and career ----------
+
+    [RelayCommand]
+    private void RenamePilot()
+    {
+        if (Views.Dialogs.AskText("Pilot name", "PILOT NAME", PilotName) is not { } name || name == PilotName) return;
+        _db.RenamePilot(_pilotId, name);
+        RefreshPilot();
+        AddLog($"Pilot renamed to {name}.");
+    }
+
+    /// <summary>Backs up the database, deletes the career and restarts on the new-career screen.</summary>
+    [RelayCommand]
+    private void NewCareer()
+    {
+        if (FlightActive) { AddLog("Finish or cancel the flight first."); return; }
+        if (!Confirm("Start a new career? Your pilot, money, aircraft, company, logbook and achievements are deleted. " +
+                     "A backup copy of the database is saved first.")) return;
+        var career = Views.Dialogs.NewCareer(PilotName, CurrentAirport, icao => _db.FindAirport(icao) is not null, canCancel: true);
+        if (career is null) return;
+        var backup = _db.BackupPath("backup");
+        _companyTimer.Stop();
+        _db.ResetCareer(backup);
+        _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode);
+        Events.Clear();
+        HasResult = false;
+        RefreshPilot();
+        Departure = CurrentAirport;
+        Arrival = "";
+        RefreshBoard();
+        _companyTimer.Start();
+        AddLog($"New {career.Value.Mode.Name} career for {career.Value.Name} at {career.Value.Home}. The old one was saved to {backup}.");
+    }
+
+    private bool CanJumpTo() => CanJump && Ready && !FlightActive && Departure.Trim().Length >= 3;
+
+    /// <summary>Casual mode: move yourself and your active aircraft to the departure airport.</summary>
+    [RelayCommand(CanExecute = nameof(CanJumpTo))]
+    private void Jump()
+    {
+        var dest = _db.FindAirport(Departure.Trim());
+        if (dest is null) { AddLog($"Unknown airport: {Departure}"); return; }
+        var aircraft = _activeAircraft is { HasCrew: false } a ? a.AircraftId : (long?)null;
+        _db.Jump(_pilotId, dest.Icao, aircraft);
+        RefreshPilot();
+        RefreshBoard();
+        MapView.CentreOn(new MapPoint(dest.Lat, dest.Lon), 300);
+        AddLog($"Jumped to {dest.Icao}{(aircraft is null ? "" : $" with {_activeAircraft!.Registration}")}. Move your aircraft there in the sim too.");
+    }
+
+    // ---------- finance ----------
+
+    private void RefreshFinance()
+    {
+        var now = DateTime.UtcNow;
+        FinanceWeeks.Clear();
+        foreach (var w in _finance.Weeks(_pilotId, now)) FinanceWeeks.Add(w);
+        FinanceBreakdown.Clear();
+        foreach (var k in _finance.Breakdown(_pilotId, now)) FinanceBreakdown.Add(k);
+        LedgerList.Clear();
+        foreach (var l in _finance.Ledger(_pilotId)) LedgerList.Add(l);
+        LoanList.Clear();
+        foreach (var l in _finance.OpenLoans(_pilotId)) LoanList.Add(l);
+
+        var cash = _db.GetPilot(_pilotId)?.Cash ?? 0;
+        var fleet = _finance.FleetValue(_pilotId);
+        var debt = LoanList.Sum(l => l.Balance);
+        var limit = _finance.LoanLimit(_pilotId);
+        FinanceSummary = $"Cash {cash:N0} cr  \u00b7  Fleet worth {fleet:N0} cr  \u00b7  Loans {debt:N0} cr  \u00b7  Net worth {cash + fleet - debt:N0} cr";
+        LoanLimitText = $"The bank lends you up to {limit:N0} cr in total ({Math.Max(0, limit - debt):N0} cr left). It grows with your rank and fleet.";
+        OnPropertyChanged(nameof(LoanQuote));
+    }
+
+    [RelayCommand]
+    private void TakeLoan()
+    {
+        if (!int.TryParse(LoanAmount.Replace(",", "").Replace(".", "").Trim(), out var amount)) { AddLog("Type the loan amount in credits."); return; }
+        if (!Confirm($"Borrow {amount:N0} cr? {LoanQuote}")) return;
+        var error = _finance.TakeLoan(_pilotId, amount, _mode, DateTime.UtcNow);
+        AddLog(error ?? $"Borrowed {amount:N0} cr. The first payment is due in a week.");
+        RefreshPilot();
+    }
+
+    [RelayCommand]
+    private void RepayLoan(LoanRow? loan)
+    {
+        if (loan is null || !Confirm($"Pay off this loan now for {loan.Balance:N0} cr?")) return;
+        AddLog(_finance.RepayLoan(_pilotId, loan.Id, DateTime.UtcNow) ?? "Loan paid off.");
+        RefreshPilot();
     }
 
     // ---------- SimBrief ----------
@@ -518,7 +635,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!RandomFailures) return null;
         var type = aircraft?.ToType();
         var condition = aircraft is { IsRented: false } owned ? owned.ConditionPct : 100;
-        return Failures.Plan(Random.Shared, condition, type?.MultiEngine ?? false, distanceNm / (type?.CruiseKts ?? 115) * 60);
+        if (_mode.FailureFactor <= 0) return null;
+        return Failures.Plan(Random.Shared, condition, type?.MultiEngine ?? false, distanceNm / (type?.CruiseKts ?? 115) * 60, _mode.FailureFactor);
     }
 
     private static double FuelFactor(string icao) => MarketEvents.FuelPriceFactor(icao, DateOnly.FromDateTime(DateTime.UtcNow));
@@ -763,7 +881,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _logbook.CloseAbandoned();
         _jobs.FailAbandoned();
-        _pilotId = _db.EnsurePilot(Environment.UserName, "LTBA");
+        if (_db.FirstPilotId() is { } existing) _pilotId = existing;
+        else
+        {
+            // Let the main window open first, so the form appears on top of it.
+            await _ui.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            var career = Views.Dialogs.NewCareer(Environment.UserName, "LTBA", icao => _db.FindAirport(icao) is not null, canCancel: false);
+            if (career is null) { Application.Current.Shutdown(); return; }
+            _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode);
+        }
         RandomFailures = _db.GetSetting("random_failures") == "1";
         AutoLoad = _db.GetSetting("auto_payload") != "0";
         AutoFuel = _db.GetSetting("auto_fuel") != "0";
@@ -797,6 +923,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var rank = Ranks.For(p.Xp);
         var next = Ranks.Next(p.Xp);
         PilotName = p.Name;
+        _mode = p.GameMode;
+        ModeText = $"{_mode.Name} mode";
+        CanJump = _mode.CanJump;
+        FailuresAllowed = _mode.FailureFactor > 0;
         RankTitle = rank.Title;
         XpText = next is null ? $"{p.Xp:N0} XP (top rank)" : $"{p.Xp:N0} / {next.MinXp:N0} XP to {next.Title}";
         RankProgress = next is null ? 1 : (double)(p.Xp - rank.MinXp) / (next.MinXp - rank.MinXp);
@@ -806,6 +936,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshHangar();
         RefreshCompany();
         RefreshCareer();
+        RefreshFinance();
 
         Logbook.Clear();
         foreach (var row in _logbook.Recent(_pilotId)) Logbook.Add(row);

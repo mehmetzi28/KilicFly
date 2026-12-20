@@ -139,8 +139,15 @@
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <TextBlock Text="PILOT" Style="{StaticResource Heading}"/>
-                        <TextBlock Text="{Binding PilotName}" FontSize="18" FontWeight="SemiBold"/>
-                        <TextBlock Text="{Binding RankTitle}" Foreground="{StaticResource Accent}" FontWeight="SemiBold" Margin="0,2,0,8"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Rename" Command="{Binding RenamePilotCommand}" Padding="8,1" FontSize="11" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding PilotName}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                        <TextBlock Margin="0,2,0,8">
+                            <Run Text="{Binding RankTitle, Mode=OneWay}" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                            <Run Text="  ·  " Foreground="{StaticResource Muted}"/>
+                            <Run Text="{Binding ModeText, Mode=OneWay}" Foreground="{StaticResource Muted}"/>
+                        </TextBlock>
                         <ProgressBar Value="{Binding RankProgress, Mode=OneWay}" Maximum="1" Height="4" Background="#263142" Foreground="{StaticResource Accent}" BorderThickness="0"/>
                         <TextBlock Text="{Binding XpText}" Style="{StaticResource Label}" Margin="0,4,0,12"/>
                         <UniformGrid Columns="3">
@@ -188,7 +195,10 @@
                                     ToolTip="Fetch your latest SimBrief flight plan: fills the route, and uses its fuel, payload and .PLN"/>
                             <TextBox Text="{Binding SimBriefUser, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
                         </DockPanel>
-                        <CheckBox IsChecked="{Binding RandomFailures}" Margin="0,10,0,0" Foreground="{StaticResource Text}"
+                        <Button Content="Jump to departure (Casual)" Command="{Binding JumpCommand}" Margin="0,10,0,0" Padding="10,3"
+                                Visibility="{Binding CanJump, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Casual mode: move yourself and your active aircraft to the departure airport for free"/>
+                        <CheckBox IsChecked="{Binding RandomFailures}" IsEnabled="{Binding FailuresAllowed}" Margin="0,10,0,0" Foreground="{StaticResource Text}"
                                   ToolTip="A hidden failure may happen in flight (pitot, static, vacuum, electrical; engine on twins). More likely in a worn aircraft. Bring it home for a 20 % bonus.">
                             <TextBlock Text="Random failures" FontSize="12"/>
                         </CheckBox>
@@ -638,6 +648,77 @@
                                 </DataGrid.Columns>
                             </DataGrid>
                     </TabItem>
+                    <TabItem Header="FINANCE">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                            <StackPanel Margin="0,10,6,0">
+                                <TextBlock Text="{Binding FinanceSummary}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                                <Grid Margin="0,0,0,14">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="3*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="2*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel>
+                                        <TextBlock Text="BY WEEK" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                        <DataGrid ItemsSource="{Binding FinanceWeeks}">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="WEEK" Binding="{Binding Week}" Width="*"/>
+                                                <DataGridTextColumn Header="INCOME" Binding="{Binding IncomeText}" SortMemberPath="Income" Width="90"/>
+                                                <DataGridTextColumn Header="COSTS" Binding="{Binding CostsText}" SortMemberPath="Costs" Width="90"/>
+                                                <DataGridTextColumn Header="PROFIT" Binding="{Binding ProfitText}" SortMemberPath="Profit" Width="90"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="LAST 30 DAYS BY TYPE" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                        <DataGrid ItemsSource="{Binding FinanceBreakdown}">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="*"/>
+                                                <DataGridTextColumn Header="TOTAL" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="110"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Grid>
+
+                                <TextBlock Text="BANK LOANS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                <TextBlock Text="{Binding LoanLimitText}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="Take loan" Command="{Binding TakeLoanCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                    <TextBlock DockPanel.Dock="Left" Text="Amount (cr)" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox Text="{Binding LoanAmount, UpdateSourceTrigger=PropertyChanged}" MaxWidth="160" HorizontalAlignment="Left" MinWidth="120"/>
+                                </DockPanel>
+                                <TextBlock Text="{Binding LoanQuote}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <DataGrid ItemsSource="{Binding LoanList}" Margin="0,0,0,14">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="BORROWED" Binding="{Binding PrincipalText}" SortMemberPath="Principal" Width="110"/>
+                                        <DataGridTextColumn Header="STILL OWED" Binding="{Binding BalanceText}" SortMemberPath="Balance" Width="110"/>
+                                        <DataGridTextColumn Header="INTEREST" Binding="{Binding RateText}" Width="100"/>
+                                        <DataGridTextColumn Header="PAYMENT" Binding="{Binding PaymentText}" Width="*"/>
+                                        <DataGridTextColumn Header="NEXT" Binding="{Binding NextText}" SortMemberPath="NextDueUtc" Width="110"/>
+                                        <DataGridTemplateColumn Width="90">
+                                            <DataGridTemplateColumn.CellTemplate>
+                                                <DataTemplate>
+                                                    <Button Content="Pay off" Padding="8,2" Margin="0,2"
+                                                            Command="{Binding DataContext.RepayLoanCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </DataTemplate>
+                                            </DataGridTemplateColumn.CellTemplate>
+                                        </DataGridTemplateColumn>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+
+                                <TextBlock Text="LEDGER (LAST 200 ENTRIES)" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                <DataGrid ItemsSource="{Binding LedgerList}" Margin="0,0,0,12">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="WHEN" Binding="{Binding When}" SortMemberPath="TimeUtc" Width="110"/>
+                                        <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="130"/>
+                                        <DataGridTextColumn Header="AMOUNT" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="90"/>
+                                        <DataGridTextColumn Header="DETAILS" Binding="{Binding Note}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
                     <TabItem Header="CAREER">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
                             <StackPanel Margin="0,10,6,0">
@@ -680,7 +761,7 @@
                                 </DataGrid>
 
                                 <TextBlock Text="{Binding PassportTitle}" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                <DataGrid ItemsSource="{Binding PassportList}">
+                                <DataGrid ItemsSource="{Binding PassportList}" Margin="0,0,0,18">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="AIRPORT" Binding="{Binding Icao}" Width="70"/>
                                         <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
@@ -690,6 +771,8 @@
                                         <DataGridTextColumn Header="FIRST VISIT" Binding="{Binding FirstText}" SortMemberPath="FirstUtc" Width="105"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
+                                <Button Content="Start a new career..." Command="{Binding NewCareerCommand}" HorizontalAlignment="Left" Padding="12,4" Margin="0,0,0,12"
+                                        ToolTip="Deletes this career after saving a backup copy of the database, then lets you pick a name, home airport and mode"/>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>

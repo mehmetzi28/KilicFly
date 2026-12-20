@@ -30,6 +30,7 @@ public sealed class FlightSession : IDisposable
     private FailurePlan? _failure;
     private bool _failureActive;
     private double _fuelPriceFactor = 1;
+    private GameMode _mode = GameModes.Normal;
     private bool _finished;
 
     public FlightSession(Database db)
@@ -69,10 +70,11 @@ public sealed class FlightSession : IDisposable
     public bool LoadFlightPlan(string path) => _sim.LoadFlightPlan(path);
 
     public void BeginFlight(long pilotId, FlightPlan plan, int reward, int xpReward, long? jobId = null, FlightAircraft? aircraft = null,
-        FailurePlan? failure = null, double fuelPriceFactor = 1)
+        FailurePlan? failure = null, double fuelPriceFactor = 1, GameMode? mode = null)
     {
         lock (_gate)
         {
+            _mode = mode ?? GameModes.Normal;
             _aircraft = aircraft;
             _failure = failure;
             _failureActive = false;
@@ -161,14 +163,18 @@ public sealed class FlightSession : IDisposable
         if (r.Diverted && last is { } t) r.ActualArrivalIcao = _db.NearestAirport(t.Lat, t.Lon)?.Icao;
         var score = tr.Phase == FlightPhase.Aborted
             ? new ScoreResult(0, 0, 0, 0, [new ScoreLine("Flight cancelled", -100)])
-            : Scorer.Score(r, _plan!, _reward, _xpReward);
+            : Scorer.Score(r, _plan!, _reward, _xpReward, _mode.Rules);
         var charges = new List<Charge>();
         double loss = 0;
         if (_aircraft is { } ac)
         {
-            charges.AddRange(HangarRules.FlightCharges(r, tr.Phase, ac.Type, ac.Rented, _fuelPriceFactor));
-            loss = ac.Rented ? 0 : HangarRules.ConditionLoss(r, tr.Phase);
+            charges.AddRange(GameModes.ScaleCosts(HangarRules.FlightCharges(r, tr.Phase, ac.Type, ac.Rented, _fuelPriceFactor), _mode));
+            loss = ac.Rented ? 0 : Math.Min(100, HangarRules.ConditionLoss(r, tr.Phase) * (tr.Phase == FlightPhase.Crashed ? 1 : _mode.WearFactor));
         }
+        // Landing fee where you actually landed (also after a diversion), for aircraft in your economy.
+        if (_aircraft is { } landed && tr.Phase == FlightPhase.Completed && r.ActualArrivalIcao is { } where &&
+            LandingFees.Fee(_db.AirportType(where), landed.Type) is var fee and > 0)
+            charges.AddRange(GameModes.ScaleCosts([new Charge("landing_fee", fee, $"Landing fee at {where}")], _mode));
         FailurePlan? failure = null;
         if (_failureActive && _failure is { } f)
         {

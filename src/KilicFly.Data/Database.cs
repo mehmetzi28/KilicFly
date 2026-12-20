@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 10;
 
     public Database(string? path = null)
     {
@@ -202,6 +202,32 @@ public sealed class Database
                 );
                 """);
         }
+        if (current < 9)
+        {
+            // v9: career difficulty per pilot. Mehmet asked (20 Dec 2026) to start over with the new modes,
+            // so an existing career is backed up next to the database and wiped once, here.
+            c.Execute("ALTER TABLE pilots ADD COLUMN mode TEXT NOT NULL DEFAULT 'Normal'");
+            if (current >= 1 && c.ExecuteScalar<long>("SELECT COUNT(*) FROM pilots") > 0)
+                ResetCareer(c, BackupPathFor(c.DataSource, "before-modes"));
+        }
+        if (current < 10)
+        {
+            // v10: bank loans.
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS loans (
+                    id             INTEGER PRIMARY KEY,
+                    pilot_id       INTEGER NOT NULL REFERENCES pilots(id) ON DELETE CASCADE,
+                    principal      INTEGER NOT NULL,
+                    balance        REAL NOT NULL,
+                    weekly_rate    REAL NOT NULL,
+                    weekly_payment INTEGER NOT NULL,
+                    taken_utc      TEXT NOT NULL,
+                    next_due_utc   TEXT NOT NULL,
+                    closed_utc     TEXT
+                );
+                """);
+        }
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }
 
@@ -355,8 +381,84 @@ public sealed class Database
     {
         using var c = Open();
         return c.QueryFirstOrDefault<PilotProfile>(
-            "SELECT id AS Id, name AS Name, xp AS Xp, cash AS Cash, home_icao AS HomeIcao, current_icao AS CurrentIcao, total_hours AS TotalHours FROM pilots WHERE id = @id",
+            "SELECT id AS Id, name AS Name, xp AS Xp, cash AS Cash, home_icao AS HomeIcao, current_icao AS CurrentIcao, total_hours AS TotalHours, mode AS Mode FROM pilots WHERE id = @id",
             new { id });
+    }
+
+    /// <summary>The career's pilot, or null when no career has been started.</summary>
+    public long? FirstPilotId()
+    {
+        using var c = Open();
+        return c.ExecuteScalar<long?>("SELECT id FROM pilots ORDER BY id LIMIT 1");
+    }
+
+    /// <summary>Starts a career: the pilot, the SEP license and the mode's starting capital.</summary>
+    public long CreatePilot(string name, string homeIcao, GameMode mode)
+    {
+        using var c = Open();
+        using var tx = c.BeginTransaction();
+        var pid = c.ExecuteScalar<long>(
+            """
+            INSERT INTO pilots(name, home_icao, current_icao, cash, mode) VALUES (@name, @homeIcao, @homeIcao, @cash, @mode);
+            SELECT last_insert_rowid();
+            """, new { name, homeIcao, cash = mode.StartingCash, mode = mode.Id.ToString() }, tx);
+        c.Execute("INSERT INTO pilot_licenses(pilot_id, license_code) VALUES (@pid, 'SEP')", new { pid }, tx);
+        c.Execute("INSERT INTO transactions(pilot_id, amount, kind, note) VALUES (@pid, @cash, 'grant', @note)",
+            new { pid, cash = mode.StartingCash, note = $"Starting capital ({mode.Name})" }, tx);
+        tx.Commit();
+        return pid;
+    }
+
+    /// <summary>OurAirports type of an airport (large_airport, small_airport ...), for landing fees.</summary>
+    public string? AirportType(string icao)
+    {
+        using var c = Open();
+        return c.ExecuteScalar<string?>("SELECT type FROM airports WHERE ident = @icao", new { icao });
+    }
+
+    public void RenamePilot(long pilotId, string name)
+    {
+        using var c = Open();
+        c.Execute("UPDATE pilots SET name = @name WHERE id = @pilotId", new { name, pilotId });
+    }
+
+    /// <summary>Casual mode: moves the pilot (and the active aircraft, if it isn't crewed) to another airport.</summary>
+    public void Jump(long pilotId, string icao, long? aircraftId)
+    {
+        using var c = Open();
+        c.Execute("UPDATE pilots SET current_icao = @icao WHERE id = @pilotId", new { icao, pilotId });
+        if (aircraftId is { } id)
+            c.Execute("UPDATE aircraft SET location_icao = @icao WHERE id = @id AND pilot_id = @pilotId", new { icao, id, pilotId });
+    }
+
+    public string BackupPath(string why) => BackupPathFor(Path, why);
+
+    private static string BackupPathFor(string dbPath, string why) =>
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(dbPath)) ?? ".", $"kilicfly-{why}-{DateTime.Now:yyyyMMdd-HHmmss}.db");
+
+    /// <summary>Copies the whole database to <paramref name="backupPath"/>, then deletes the career (airports, navaids and settings stay).</summary>
+    public void ResetCareer(string backupPath)
+    {
+        using var c = Open();
+        ResetCareer(c, backupPath);
+    }
+
+    private static void ResetCareer(SqliteConnection c, string backupPath)
+    {
+        c.Execute("VACUUM INTO @backupPath", new { backupPath });
+        using var tx = c.BeginTransaction();
+        c.Execute("PRAGMA defer_foreign_keys = ON", transaction: tx); // pilots and aircraft point at each other
+        foreach (var table in new[]
+                 {
+                     "track_points", "flight_events", "ai_flights", "ai_pilots", "companies", "transactions", "daily_goals",
+                     "achievements", "airport_reputation", "flight_logs", "jobs", "pilot_licenses", "loans",
+                 })
+            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @table", new { table }, tx) > 0)
+                c.Execute($"DELETE FROM {table}", transaction: tx);
+        c.Execute("DELETE FROM aircraft WHERE pilot_id IS NOT NULL", transaction: tx);
+        c.Execute("UPDATE pilots SET active_aircraft_id = NULL", transaction: tx);
+        c.Execute("DELETE FROM pilots", transaction: tx);
+        tx.Commit();
     }
 
     /// <summary>Returns the first pilot, creating one if the database is new.</summary>
@@ -389,4 +491,6 @@ public sealed class PilotProfile
     public string HomeIcao { get; set; } = "";
     public string CurrentIcao { get; set; } = "";
     public double TotalHours { get; set; }
+    public string Mode { get; set; } = "Normal";
+    public GameMode GameMode => GameModes.Get(Mode);
 }

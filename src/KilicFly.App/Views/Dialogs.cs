@@ -1,0 +1,112 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using KilicFly.Core;
+
+namespace KilicFly.App.Views;
+
+/// <summary>Small dialogs built in code so they pick up the app's dark styles without extra XAML files.</summary>
+public static class Dialogs
+{
+    private static Window MakeWindow(string title, double width)
+    {
+        var w = new Window
+        {
+            Title = title,
+            Width = width,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = (Brush)Application.Current.FindResource("Bg"),
+            Foreground = (Brush)Application.Current.FindResource("Text"),
+            ShowInTaskbar = false,
+        };
+        if (Application.Current.MainWindow is { IsLoaded: true } owner && owner != w) w.Owner = owner;
+        else w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        return w;
+    }
+
+    private static TextBlock Label(string text) => new()
+    {
+        Text = text,
+        Style = (Style)Application.Current.FindResource("Label"),
+        Margin = new Thickness(0, 12, 0, 3),
+    };
+
+    /// <summary>Asks for one line of text. Null when cancelled.</summary>
+    public static string? AskText(string title, string prompt, string initial)
+    {
+        var w = MakeWindow(title, 380);
+        var box = new TextBox { Text = initial, MaxLength = 40 };
+        var ok = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(18, 4, 18, 4), Margin = new Thickness(0, 0, 8, 0) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 4, 12, 4) };
+        ok.Click += (_, _) => w.DialogResult = true;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        buttons.Children.Add(ok);
+        buttons.Children.Add(cancel);
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(Label(prompt));
+        panel.Children.Add(box);
+        panel.Children.Add(buttons);
+        w.Content = panel;
+        w.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+        return w.ShowDialog() == true && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
+    }
+
+    /// <summary>The new-career form: name, home airport and difficulty. <paramref name="airportExists"/> checks the ICAO code.</summary>
+    public static (string Name, string Home, GameMode Mode)? NewCareer(string defaultName, string defaultHome, Func<string, bool> airportExists, bool canCancel)
+    {
+        var w = MakeWindow("KilicFly: new career", 520);
+        var name = new TextBox { Text = defaultName, MaxLength = 40 };
+        var home = new TextBox { Text = defaultHome, MaxLength = 8, CharacterCasing = CharacterCasing.Upper };
+        var error = new TextBlock { Foreground = (Brush)Application.Current.FindResource("Bad"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock { Text = "Start your career", FontSize = 20, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(Label("PILOT NAME"));
+        panel.Children.Add(name);
+        panel.Children.Add(Label("HOME AIRPORT (ICAO)"));
+        panel.Children.Add(home);
+        panel.Children.Add(Label("DIFFICULTY (CAN'T BE CHANGED LATER)"));
+
+        var choices = new List<(RadioButton Button, GameMode Mode)>();
+        foreach (var m in GameModes.All)
+        {
+            var rb = new RadioButton
+            {
+                GroupName = "mode",
+                IsChecked = m.Id == Difficulty.Normal,
+                Margin = new Thickness(0, 6, 0, 0),
+                Foreground = (Brush)Application.Current.FindResource("Text"),
+                Content = new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = m.Name, FontWeight = FontWeights.SemiBold },
+                        new TextBlock { Text = m.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 440,
+                                        Foreground = (Brush)Application.Current.FindResource("Muted") },
+                    },
+                },
+            };
+            choices.Add((rb, m));
+            panel.Children.Add(rb);
+        }
+        panel.Children.Add(error);
+
+        var start = new Button { Content = "Start career", IsDefault = true, Padding = new Thickness(18, 5, 18, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        buttons.Children.Add(start);
+        if (canCancel) buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 5, 12, 5) });
+        panel.Children.Add(buttons);
+        w.Content = panel;
+
+        start.Click += (_, _) =>
+        {
+            if (name.Text.Trim().Length == 0) { error.Text = "Type a pilot name."; return; }
+            if (!airportExists(home.Text.Trim())) { error.Text = $"Unknown airport {home.Text.Trim()}. Use an ICAO code such as LTBA."; return; }
+            w.DialogResult = true;
+        };
+        w.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
+        if (w.ShowDialog() != true) return null;
+        return (name.Text.Trim(), home.Text.Trim().ToUpperInvariant(), choices.First(c => c.Button.IsChecked == true).Mode);
+    }
+}
