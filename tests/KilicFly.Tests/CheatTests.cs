@@ -23,6 +23,11 @@ public class CheatTests
         Assert.Equal(0, finance.Weeks(pilot, DateTime.UtcNow)[0].Income);            // not income
         Assert.Contains(finance.Ledger(pilot), l => l.Name == "Cheats");
 
+        cheats.AddHours(pilot, 12.5);
+        Assert.Equal(12.5, db.GetPilot(pilot)!.TotalHours);
+        cheats.AddHours(pilot, -100);
+        Assert.Equal(0, db.GetPilot(pilot)!.TotalHours);
+
         Assert.True(cheats.NextRank(pilot));
         Assert.Equal(2, Ranks.For(db.GetPilot(pilot)!.Xp).Number);
         Assert.Equal(4, cheats.AllLicenses(pilot));                                   // SEP was held already

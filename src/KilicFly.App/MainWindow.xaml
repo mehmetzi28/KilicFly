@@ -671,6 +671,12 @@
                                         <Button DockPanel.Dock="Right" Content="Add XP" Command="{Binding CheatAddXpCommand}" Padding="12,3" Margin="8,0,0,0"/>
                                         <TextBox Text="{Binding CheatXp, UpdateSourceTrigger=PropertyChanged}"/>
                                     </DockPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock Text="Flight hours" Width="110" VerticalAlignment="Center"/>
+                                        <Button DockPanel.Dock="Right" Content="Add hours" Command="{Binding CheatAddHoursCommand}" Padding="12,3" Margin="8,0,0,0"
+                                                ToolTip="Adds to your logged hours (licenses need hours). A negative number takes hours away."/>
+                                        <TextBox Text="{Binding CheatHours, UpdateSourceTrigger=PropertyChanged}"/>
+                                    </DockPanel>
                                     <WrapPanel Margin="0,0,0,16">
                                         <Button Content="Next rank" Command="{Binding CheatNextRankCommand}" Padding="12,4" Margin="0,0,8,6"/>
                                         <Button Content="Write off all loans" Command="{Binding CheatClearLoansCommand}" Padding="12,4" Margin="0,0,8,6"/>

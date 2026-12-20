@@ -554,6 +554,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _cheatCash = "100000";
     [ObservableProperty] private string _cheatXp = "1000";
     [ObservableProperty] private string _cheatAirport = "";
+    [ObservableProperty] private string _cheatHours = "10";
 
     private static bool TryNumber(string text, out long value) =>
         long.TryParse(text.Replace(",", "").Replace(".", "").Replace(" ", "").Trim(), out value);
@@ -581,6 +582,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!TryNumber(CheatXp, out var xp) || xp == 0) { AddLog("Type an amount of XP."); return; }
         _cheats.AddXp(_pilotId, (int)Math.Clamp(xp, -10_000_000, 10_000_000));
         Cheated($"{xp:+#,0;-#,0} XP.");
+    }
+
+    [RelayCommand]
+    private void CheatAddHours()
+    {
+        if (!double.TryParse(CheatHours.Replace(',', '.').Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var h) || h == 0)
+        { AddLog("Type a number of hours."); return; }
+        _cheats.AddHours(_pilotId, Math.Clamp(h, -100_000, 100_000));
+        Cheated($"{h:+0.#;-0.#} flight hours.");
     }
 
     [RelayCommand]

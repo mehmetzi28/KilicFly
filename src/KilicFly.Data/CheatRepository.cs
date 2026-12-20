@@ -25,6 +25,13 @@ public sealed class CheatRepository(Database db)
         c.Execute("UPDATE pilots SET xp = MAX(0, xp + @xp) WHERE id = @pilotId", new { xp, pilotId });
     }
 
+    /// <summary>Adds (or removes) logged flight hours, which licenses ask for. Never below zero.</summary>
+    public void AddHours(long pilotId, double hours)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE pilots SET total_hours = MAX(0, total_hours + @hours) WHERE id = @pilotId", new { hours, pilotId });
+    }
+
     /// <summary>Sets the pilot's XP to the start of the next rank. False at the top rank.</summary>
     public bool NextRank(long pilotId)
     {
