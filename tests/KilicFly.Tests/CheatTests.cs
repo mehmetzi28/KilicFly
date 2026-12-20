@@ -28,6 +28,9 @@ public class CheatTests
         cheats.AddHours(pilot, -100);
         Assert.Equal(0, db.GetPilot(pilot)!.TotalHours);
 
+        using (var c = db.Open())
+            Assert.Equal([0.0, 19, 56, 150, 375], c.Query<double>("SELECT min_hours FROM licenses ORDER BY min_hours"));
+
         Assert.True(cheats.NextRank(pilot));
         Assert.Equal(2, Ranks.For(db.GetPilot(pilot)!.Xp).Number);
         Assert.Equal(4, cheats.AllLicenses(pilot));                                   // SEP was held already
