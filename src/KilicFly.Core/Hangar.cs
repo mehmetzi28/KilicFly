@@ -41,6 +41,8 @@ public static class HangarRules
     public const double AvgasPerLb = 2.0;   // about 12 credits a gallon
     public const double JetAPerLb = 1.5;
     public const double GroundedBelowPct = 60;  // condition under this: repair before flying
+    /// <summary>What the mark on the hangar's condition bar means.</summary>
+    public static string GroundedMarkText => $"Grounded below the mark at {GroundedBelowPct:F0}%";
     public const double WarnBelowPct = 75;
     public const double RepairShareOfPrice = 0.25; // fixing 100 % of wear costs a quarter of the price
     public const double RentalCrashFeeShare = 0.20;

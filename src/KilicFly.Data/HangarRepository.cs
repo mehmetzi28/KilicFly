@@ -252,6 +252,19 @@ public class CatalogRow
     public string SpecText => Seats > 1 || MaxPayloadLbs > 500
         ? $"{Seats} seats, {MaxPayloadLbs:N0} lb, {RangeNm:N0} nm, {CruiseKts} kt"
         : $"{MaxPayloadLbs:N0} lb, {RangeNm:N0} nm, {CruiseKts} kt";
+
+    // Wording for the hangar cards. LicenseHeld, LicenseName and Cash are set by the app.
+    public bool LicenseHeld { get; set; } = true;
+    public string LicenseName { get; set; } = "";
+    public long Cash { get; set; }
+    public string LoadText => $"{(Seats > 0 ? JobBoardView.Passengers(Seats) + ", " : "")}{MaxPayloadLbs:N0} lb";
+    public string RangeText => $"{RangeNm:N0} nm at {CruiseKts} kt";
+    public string RunwayText => $"Runway {MinRunwayFt:N0} ft{(UnpavedOk != 0 ? "" : ", paved")}";
+    public string RentPriceText => $"{EffectiveRent:N0} cr/h";
+    public bool CanRent => LicenseHeld;
+    public bool CanBuy => LicenseHeld && Cash >= Price;
+    public string BuyHint => !LicenseHeld ? $"Needs the {LicenseName} license"
+        : Cash < Price ? $"You need {Price - Cash:N0} cr more to buy" : "";
 }
 
 public sealed class FleetRow : CatalogRow
@@ -279,6 +292,18 @@ public sealed class FleetRow : CatalogRow
     public string ValueText => IsRented ? "\u2013" : $"{SaleValue:N0} cr";
     public string ReleaseText => IsRented ? "Return" : "Sell";
     public string ActiveText => IsActive ? "In use" : HasCrew ? "Crewed" : "Use";
+    public bool HasCondition => !IsRented;
+    public string ConditionLine => IsRented ? $"Rented at {EffectiveRent:N0} cr/h"
+        : $"Condition {ConditionPct:F0}%{(Grounded ? ", grounded" : ConditionPct < HangarRules.WarnBelowPct ? ", worn" : "")}";
+    /// <summary>"Good", "Warn" or "Bad", for the color of the condition.</summary>
+    public string ConditionLevel => IsRented ? "None" : Grounded ? "Bad" : ConditionPct < HangarRules.WarnBelowPct ? "Warn" : "Good";
+    public bool CanRepair => RepairCost > 0;
+    public string RepairText => $"Repair for {RepairCost:N0} cr";
+    public bool CanUse => !IsActive && !HasCrew;
+    public string PlaceText => $"{Name}, at {LocationIcao}";
+    public string WorthText => IsRented ? "You pay per hour flown, plus fuel."
+        : $"{AirframeHours:N1} airframe hours. Worth {SaleValue:N0} cr today.";
+    public string CrewText => HasCrew ? $"{(FlyingFlag != 0 ? "Flying with" : "Flown by")} {CrewName}" : "";
     public string Summary => $"{Registration} {Name} ({(IsRented ? "rented" : $"owned, {ConditionPct:F0} %")}) at {LocationIcao}";
 }
 
@@ -295,5 +320,29 @@ public sealed class LicenseRow
     public string RankText => Ranks.All.FirstOrDefault(r => r.Number >= MinRank)?.Title ?? $"Rank {MinRank}";
     public string NeedsText => $"{RankText}, {MinHours:F0} h";
     public string CostText => Cost == 0 ? "free" : $"{Cost:N0} cr";
-    public string StatusText => Held ? "Held" : "Train";
+    /// <summary>What the pilot still needs for it, empty when nothing (set by the app from <see cref="Missing"/>).</summary>
+    public string MissingText { get; set; } = "";
+    /// <summary>How many aircraft it lets you fly (set by the app).</summary>
+    public int AircraftCount { get; set; }
+    public string CountText => $"{AircraftCount} aircraft";
+    /// <summary>"Multi-Engine Piston" as "Multi-engine piston".</summary>
+    public string Title => Name.Length == 0 ? Code : Name[..1] + Name[1..].ToLowerInvariant();
+    public string StepText => Held ? "You hold this license" : $"Needs {RankText}, {MinHours:F0} h";
+    public string TrainText => Cost == 0 ? "Train for free" : $"Train for {Cost:N0} cr";
+
+    /// <summary>What still stands between the pilot and this license, or empty when training can start.</summary>
+    public string Missing(long rankNumber, double hours, long cash)
+    {
+        if (Held) return "";
+        var needs = new List<string>();
+        if (rankNumber < MinRank) needs.Add($"the rank {RankText}");
+        if (hours < MinHours) needs.Add($"{MinHours - hours:N1} more flight hours");
+        if (cash < Cost) needs.Add($"{Cost - cash:N0} cr more");
+        return needs.Count switch
+        {
+            0 => "",
+            1 => $"You need {needs[0]}.",
+            _ => $"You need {string.Join(", ", needs.Take(needs.Count - 1))} and {needs[^1]}.",
+        };
+    }
 }

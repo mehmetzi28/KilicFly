@@ -10,13 +10,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Smaller screens: open no bigger than the space above the taskbar.
+        Width = Math.Max(MinWidth, Math.Min(Width, SystemParameters.WorkArea.Width));
+        Height = Math.Max(MinHeight, Math.Min(Height, SystemParameters.WorkArea.Height));
         if (DataContext is MainViewModel vm) MapView.Map = vm.MapView.Map;
         Closed += (_, _) => (DataContext as MainViewModel)?.Dispose();
     }
 
-    // The tables inside a scrolling page (Hangar, Company) catch the mouse wheel themselves and barely
+    // The tables inside a scrolling page (Company, Finance, Career) catch the mouse wheel themselves and barely
     // move anything, so the page scrolls itself. A wheel inside an open dropdown is left alone.
-    private void PageScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    private void PageScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e) => ScrollPage(sender, e);
+
+    internal static void ScrollPage(object sender, MouseWheelEventArgs e)
     {
         if (sender is not ScrollViewer sv || e.OriginalSource is not System.Windows.Media.Visual v || !sv.IsAncestorOf(v)) return;
         sv.ScrollToVerticalOffset(sv.VerticalOffset - e.Delta);

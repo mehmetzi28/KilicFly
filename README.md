@@ -11,7 +11,7 @@ state machine, the scoring rules and the SQLite database, driven by a console pr
 | `src/KilicFly.Core` | Telemetry model, `FlightTracker` state machine, `Scorer`, geo math. No Windows deps. | nothing |
 | `src/KilicFly.Data` | SQLite schema (`Schema.sql`), `Database`, `AirportImporter` (OurAirports), `FlightLogRepository` | Core, Microsoft.Data.Sqlite, Dapper |
 | `src/KilicFly.Sim` | `SimConnectClient`: connects, auto-reconnects, streams `Telemetry` every sim frame | Core, MSFS SDK |
-| `src/KilicFly.App` | Desktop app (WPF): pilot card, new flight, live flight panel, result sheet, logbook | all of the above |
+| `src/KilicFly.App` | Desktop app (WPF): job board, hangar, map, live flight bar, company, logbook, finance, career | all of the above |
 | `src/KilicFly.Probe` | Console app: live telemetry, CSV import, track and score a flight | all of the above |
 | `tests/KilicFly.Tests` | 15 tests: full flight, hard landing, bounce, diversion, teleport, rejected takeoff, import | Core, Data |
 
@@ -47,7 +47,8 @@ Or use the desktop app instead of the console:
 dotnet run --project src/KilicFly.App
 ```
 
-Type the departure and arrival ICAO, press **Start flight**, and follow the blue line under the phase name.
+Pick a job on the board and press **Fly this job**, or press **New free flight** at the bottom. The bar at the
+bottom then says what to do next.
 
 For `fly`: spawn parked at the departure airport, set the parking brake and wait 60 s for
 boarding, then taxi, fly, land, park with the brake set and engines off, and wait 60 s for
@@ -58,3 +59,10 @@ to the logbook.
 
 Every threshold (takeoff speed, airport radius, debounce times, bounce rules) is in
 `src/KilicFly.Core/FlightRules.cs`. Scoring bands and payout math are in `Scorer.cs`.
+
+## Pictures, font and map data
+
+- Aircraft photos (`src/KilicFly.App/Assets/Aircraft`) come from Wikimedia Commons under free licenses. Author, license
+  and source page of each one are in `credits.json`, and in the app under Hangar > Photo credits. Keep that list with the photos.
+- The B612 font (`src/KilicFly.App/Assets/Fonts`) is under the SIL Open Font License, included as `OFL.txt`.
+- The coastlines on the job board map are Natural Earth data (public domain).

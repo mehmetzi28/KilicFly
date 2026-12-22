@@ -2,41 +2,90 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:KilicFly.App.ViewModels"
+        xmlns:views="clr-namespace:KilicFly.App.Views"
         xmlns:mapsui="clr-namespace:Mapsui.UI.Wpf;assembly=Mapsui.UI.Wpf"
-        Title="KilicFly" Icon="Assets/kilicfly.ico" Width="1280" Height="820" MinWidth="1100" MinHeight="700"
-        Background="{StaticResource Bg}" WindowStartupLocation="CenterScreen">
+        Title="KilicFly" Icon="Assets/kilicfly.ico" Width="1440" Height="900" MinWidth="1180" MinHeight="700"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}" FontFamily="{StaticResource AppFont}" FontSize="14"
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-
-        <!-- Small status pill: green when the bound bool is true -->
-        <Style x:Key="Pill" TargetType="Border">
-            <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="Padding" Value="10,3"/>
-            <Setter Property="Margin" Value="0,0,8,0"/>
-            <Setter Property="Background" Value="#263142"/>
-        </Style>
-        <Style x:Key="PillText" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
-        </Style>
-
+        <!-- Top bar tabs: the chosen one is underlined -->
         <Style TargetType="TabItem">
-            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource Soft}"/>
+            <Setter Property="FontSize" Value="14.5"/>
+            <Setter Property="Height" Value="53"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingInside}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TabItem">
-                        <Border x:Name="tab" Padding="4,4,16,6" Background="Transparent" BorderThickness="0,0,0,2" BorderBrush="Transparent">
-                            <ContentPresenter ContentSource="Header"/>
+                        <Border x:Name="tab" Padding="12,0" Background="Transparent" BorderThickness="0,3,0,3" BorderBrush="Transparent">
+                            <!-- The hidden bold copy keeps the width, so choosing a tab doesn't move the others -->
+                            <Grid VerticalAlignment="Center">
+                                <TextBlock Text="{TemplateBinding Header}" FontWeight="Bold" Visibility="Hidden"/>
+                                <TextBlock x:Name="name" Text="{TemplateBinding Header}" HorizontalAlignment="Center"/>
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource Text}"/></Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="tab" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="tab" Property="BorderThickness" Value="0,3,0,3"/>
+                                <Setter TargetName="tab" Property="BorderBrush">
+                                    <Setter.Value>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                            <GradientStop Color="Transparent" Offset="0.5"/>
+                                            <GradientStop Color="#F07AD0" Offset="0.5"/>
+                                        </LinearGradientBrush>
+                                    </Setter.Value>
+                                </Setter>
+                                <Setter TargetName="name" Property="FontWeight" Value="Bold"/>
                                 <Setter Property="Foreground" Value="{StaticResource Text}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TabControl">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Height="54" Padding="24,0">
+                                <DockPanel>
+                                    <TextBlock DockPanel.Dock="Left" Text="KilicFly" FontSize="21" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,20,0"/>
+                                    <TabPanel DockPanel.Dock="Left" IsItemsHost="True"/>
+                                    <DockPanel HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock DockPanel.Dock="Right" ToolTip="{Binding ConnectionText}" Margin="20,0,0,0">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="Waiting for MSFS"/>
+                                                    <Setter Property="Foreground" Value="{StaticResource Warn}"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsConnected}" Value="True">
+                                                            <Setter Property="Text" Value="MSFS connected"/>
+                                                            <Setter Property="Foreground" Value="{StaticResource Good}"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock DockPanel.Dock="Left" Text="{Binding CashText}" FontWeight="Bold" Margin="16,0,20,0"/>
+                                        <TextBlock Text="{Binding RankLine}" Foreground="{StaticResource Soft}" TextTrimming="CharacterEllipsis" ToolTip="{Binding XpText}"/>
+                                    </DockPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border DockPanel.Dock="Top" Background="{StaticResource PanelLit}" Padding="24,8">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Style.Triggers><DataTrigger Binding="{Binding SetupText}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding SetupText}" Foreground="{StaticResource Warn}" TextWrapping="Wrap"/>
+                            </Border>
+                            <ContentPresenter ContentSource="SelectedContent"/>
+                        </DockPanel>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -47,23 +96,27 @@
             <Setter Property="Foreground" Value="{StaticResource Text}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="RowBackground" Value="Transparent"/>
-            <Setter Property="AlternatingRowBackground" Value="#1B2330"/>
+            <Setter Property="AlternatingRowBackground" Value="{StaticResource Deep}"/>
             <Setter Property="GridLinesVisibility" Value="None"/>
             <Setter Property="HeadersVisibility" Value="Column"/>
             <Setter Property="AutoGenerateColumns" Value="False"/>
             <Setter Property="IsReadOnly" Value="True"/>
             <Setter Property="CanUserAddRows" Value="False"/>
             <Setter Property="SelectionMode" Value="Single"/>
-            <Setter Property="RowHeight" Value="26"/>
+            <Setter Property="RowHeight" Value="32"/>
         </Style>
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="6,4"/>
-            <Setter Property="BorderBrush" Value="{StaticResource PanelBorder}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="6,5"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        </Style>
+        <Style TargetType="DataGridRow">
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource Panel}"/></Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="DataGridCell">
             <Setter Property="BorderThickness" Value="0"/>
@@ -85,805 +138,363 @@
         <vm:MainViewModel/>
     </Window.DataContext>
 
-    <Grid Margin="12">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <!-- Header -->
-        <DockPanel Grid.Row="0" Margin="6,0,6,6">
-            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
-                <TextBlock Text="KilicFly" FontSize="22" FontWeight="Bold"/>
-                <TextBlock Text="career mode for MSFS" Foreground="{StaticResource Muted}" FontSize="13" Margin="10,8,0,0"/>
-            </StackPanel>
-            <Border DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="12" Padding="12,4">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="#3A2A1A"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                <Setter Property="Background" Value="#16352A"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{StaticResource Warn}"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsConnected}" Value="True">
-                                        <Setter Property="Fill" Value="{StaticResource Good}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                    <TextBlock Text="{Binding ConnectionText}" FontSize="12"/>
-                </StackPanel>
-            </Border>
-            <TextBlock Text="{Binding SetupText}" Foreground="{StaticResource Warn}" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="12"/>
-        </DockPanel>
-
-        <!-- Left: pilot + new flight | right: tabs on top, live flight and events below -->
-        <Grid Grid.Row="1" Grid.RowSpan="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="320"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0">
-                <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <TextBlock Text="PILOT" Style="{StaticResource Heading}"/>
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Rename" Command="{Binding RenamePilotCommand}" Padding="8,1" FontSize="11" VerticalAlignment="Center"/>
-                            <TextBlock Text="{Binding PilotName}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    <Grid>
+        <DockPanel>
+            <views:FlightBar DockPanel.Dock="Bottom"/>
+            <TabControl>
+                <TabItem Header="Job board">
+                <views:JobBoardTab/>
+                </TabItem>
+                <TabItem Header="Map">
+                <Border Padding="24,18">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <Button DockPanel.Dock="Right" Content="Follow aircraft" Command="{Binding FollowAircraftCommand}" Padding="12,4"/>
+                            <TextBlock Text="{Binding MapTitle}" Foreground="{StaticResource Muted}" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
-                        <TextBlock Margin="0,2,0,8">
-                            <Run Text="{Binding RankTitle, Mode=OneWay}" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
-                            <Run Text="  ·  " Foreground="{StaticResource Muted}"/>
-                            <Run Text="{Binding ModeText, Mode=OneWay}" Foreground="{StaticResource Muted}"/>
-                        </TextBlock>
-                        <ProgressBar Value="{Binding RankProgress, Mode=OneWay}" Maximum="1" Height="4" Background="#263142" Foreground="{StaticResource Accent}" BorderThickness="0"/>
-                        <TextBlock Text="{Binding XpText}" Style="{StaticResource Label}" Margin="0,4,0,12"/>
-                        <UniformGrid Columns="3">
-                            <StackPanel>
-                                <TextBlock Text="CASH" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding CashText}" FontSize="15" FontWeight="SemiBold"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="HOURS" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding HoursText}" FontSize="15" FontWeight="SemiBold"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="LOCATION" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding CurrentAirport}" FontSize="15" FontWeight="SemiBold"/>
-                            </StackPanel>
-                        </UniformGrid>
-                        <TextBlock Text="AIRCRAFT" Style="{StaticResource Label}" Margin="0,10,0,0"/>
-                        <TextBlock Text="{Binding AircraftText}" FontSize="13" TextWrapping="Wrap"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Style="{StaticResource Card}">
-                    <StackPanel>
-                        <TextBlock Text="NEW FLIGHT" Style="{StaticResource Heading}"/>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition/>
-                                <ColumnDefinition Width="10"/>
-                                <ColumnDefinition/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Grid.Column="0">
-                                <TextBlock Text="FROM (ICAO)" Style="{StaticResource Label}"/>
-                                <TextBox Text="{Binding Departure, UpdateSourceTrigger=PropertyChanged}" MaxLength="8"/>
-                            </StackPanel>
-                            <StackPanel Grid.Column="2">
-                                <TextBlock Text="TO (ICAO)" Style="{StaticResource Label}"/>
-                                <TextBox Text="{Binding Arrival, UpdateSourceTrigger=PropertyChanged}" MaxLength="8"/>
-                            </StackPanel>
-                        </Grid>
-                        <TextBlock Text="PAYLOAD (LB, OPTIONAL)" Style="{StaticResource Label}" Margin="0,10,0,2"/>
-                        <TextBox Text="{Binding PayloadLbs, UpdateSourceTrigger=PropertyChanged}"/>
-                        <TextBlock Text="SIMBRIEF USERNAME OR PILOT ID" Style="{StaticResource Label}" Margin="0,10,0,2"/>
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Import plan" Command="{Binding ImportSimBriefCommand}" Padding="10,2" Margin="6,0,0,0"
-                                    ToolTip="Fetch your latest SimBrief flight plan: fills the route, and uses its fuel, payload and .PLN"/>
-                            <TextBox Text="{Binding SimBriefUser, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
-                        </DockPanel>
-                        <Button Content="Jump to departure (Casual)" Command="{Binding JumpCommand}" Margin="0,10,0,0" Padding="10,3"
-                                Visibility="{Binding CanJump, Converter={StaticResource BoolToVis}}"
-                                ToolTip="Casual mode: move yourself and your active aircraft to the departure airport for free"/>
-                        <CheckBox IsChecked="{Binding RandomFailures}" IsEnabled="{Binding FailuresAllowed}" Margin="0,10,0,0" Foreground="{StaticResource Text}"
-                                  ToolTip="A hidden failure may happen in flight (pitot, static, vacuum, electrical; engine on twins). More likely in a worn aircraft. Bring it home for a 20 % bonus.">
-                            <TextBlock Text="Random failures" FontSize="12"/>
-                        </CheckBox>
-                        <CheckBox IsChecked="{Binding AutoLoad}" Margin="0,6,0,0" Foreground="{StaticResource Text}"
-                                  ToolTip="When you press Fly on a job, KilicFly puts its passengers or cargo into the aircraft's payload stations for you.">
-                            <TextBlock Text="Load job payload into the aircraft" FontSize="12"/>
-                        </CheckBox>
-                        <CheckBox IsChecked="{Binding AutoFuel}" IsEnabled="{Binding AutoLoad}" Margin="0,6,0,0" Foreground="{StaticResource Text}"
-                                  ToolTip="Also set the fuel for the trip: block time plus taxi, climb and a 45-minute reserve.">
-                            <TextBlock Text="Set trip fuel too" FontSize="12"/>
-                        </CheckBox>
-                        <Grid Margin="0,14,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition/>
-                                <ColumnDefinition Width="10"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Content="Start flight" Command="{Binding StartFlightCommand}"/>
-                            <Button Grid.Column="2" Content="Abort" Command="{Binding AbortFlightCommand}" Background="{StaticResource Bad}"/>
-                        </Grid>
-                        <Button Content="Send flight plan to MSFS" Command="{Binding SendPlanCommand}" Margin="0,8,0,0"
-                                ToolTip="Builds a plan for your aircraft (VOR route, cruise level, runways), sends it to MSFS and saves a .PLN in Documents\KilicFly\Flight Plans"/>
-                        <Button Content="Weather briefing" Command="{Binding WeatherCommand}" Margin="0,6,0,0"
-                                ToolTip="Real-world METAR and TAF for the departure and arrival, with crosswind for the best runway"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
-
-            <Grid Grid.Column="1">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="380"/>
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource Card}" Padding="10,8,10,10">
-                    <TabControl Background="Transparent" BorderThickness="0" Padding="0,8,0,0">
-                        <TabItem Header="JOB BOARD">
-                            <DockPanel>
-                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                    <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding RefreshBoardCommand}" Padding="12,4"/>
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding BoardTitle}" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding FuelText}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding WeatherStatus}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding WeatherStatus}"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                    <TextBlock Text="Fly to" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <TextBox Text="{Binding WantedAirport, UpdateSourceTrigger=PropertyChanged}" Width="80" CharacterCasing="Upper" VerticalAlignment="Center"
-                                             ToolTip="ICAO code of the airport you want to fly to, such as LTAI">
-                                        <TextBox.InputBindings>
-                                            <KeyBinding Key="Enter" Command="{Binding RequestJobsCommand}"/>
-                                        </TextBox.InputBindings>
-                                    </TextBox>
-                                    <Button Content="Find jobs" Command="{Binding RequestJobsCommand}" Padding="12,4" Margin="6,0,10,0"
-                                            ToolTip="Puts up to 3 jobs to this airport on the board, at the normal pay"/>
-                                    <TextBlock Text="{Binding WantedStatus}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding WantedStatus}"/>
-                                </DockPanel>
-                                <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="10,6" CornerRadius="6" Background="#1A2A3D">
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="{Binding PickedCount}" ContentStringFormat="Fly {0} job(s)" Command="{Binding FlyPickedCommand}" Padding="14,4" Margin="6,0,0,0"
-                                                ToolTip="Carry every picked job on one flight. Each job pays in full."/>
-                                        <Button DockPanel.Dock="Right" Content="Clear" Command="{Binding ClearPickedCommand}" Padding="10,4"/>
-                                        <TextBlock Text="{Binding PickedText}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding PickedText}"/>
-                                    </DockPanel>
-                                </Border>
-                                <DataGrid ItemsSource="{Binding Jobs}">
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Width="72">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Button Content="{Binding PickText}" Padding="6,2" Margin="0,2" ToolTip="Add to the jobs carried together (same destination)"
-                                                            Command="{Binding DataContext.PickJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTextColumn Header="TYPE" Binding="{Binding KindText}" SortMemberPath="Kind" Width="70"/>
-                                        <DataGridTextColumn Header="TO" Binding="{Binding Arr}" Width="60"/>
-                                        <DataGridTextColumn Header="AIRPORT" Binding="{Binding ArrName}" Width="*"/>
-                                        <DataGridTextColumn Header="DIST" Binding="{Binding DistanceText}" SortMemberPath="DistanceNm" Width="60"/>
-                                        <DataGridTextColumn Header="LOAD" Binding="{Binding LoadText}" SortMemberPath="PayloadLbs" Width="110"/>
-                                        <DataGridTextColumn Header="CARGO" Binding="{Binding Description}" Width="120"/>
-                                        <DataGridTextColumn Header="PAYS" Binding="{Binding RewardText}" SortMemberPath="Reward" Width="80"/>
-                                        <DataGridTextColumn Header="XP" Binding="{Binding Xp}" Width="40"/>
-                                        <DataGridTextColumn Header="LIMIT" Binding="{Binding LimitText}" SortMemberPath="TimeLimitMin" Width="50"/>
-                                        <DataGridTextColumn Header="WX" Binding="{Binding WeatherText}" SortMemberPath="WeatherFactor" Width="80"/>
-                                        <DataGridTextColumn Header="EXPIRES" Binding="{Binding ExpiresText}" SortMemberPath="ExpiresUtc" Width="60"/>
-                                        <DataGridTemplateColumn Width="215">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel Orientation="Horizontal">
-                                                    <Button Content="WX" Padding="6,2" Margin="0,2,4,2" ToolTip="Weather briefing: METAR, TAF and crosswind at both ends"
-                                                            Command="{Binding DataContext.JobWeatherCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                    <Button Content="SimBrief" Padding="8,2" Margin="0,2,4,2" ToolTip="Plan this job in SimBrief (opens your browser), then use Import plan"
-                                                            Command="{Binding DataContext.OpenSimBriefCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                    <Button Content="Plan" Padding="8,2" Margin="0,2,4,2" ToolTip="Send a flight plan for this job to MSFS"
-                                                            Command="{Binding DataContext.PlanJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                    <Button Content="Fly" Padding="10,2" Margin="0,2"
-                                                            ToolTip="{Binding Problem}" ToolTipService.ShowOnDisabled="True"
-                                                            Command="{Binding DataContext.FlyJobCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding}"/>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </DockPanel>
-                        </TabItem>
-                        <TabItem Header="MAP">
-                            <DockPanel>
-                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                    <Button DockPanel.Dock="Right" Content="Follow aircraft" Command="{Binding FollowAircraftCommand}" Padding="12,4"/>
-                                    <TextBlock Text="{Binding MapTitle}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
-                                <Border CornerRadius="6" ClipToBounds="True" MinHeight="220">
-                                    <mapsui:MapControl x:Name="MapView" PreviewMouseDown="MapView_PreviewMouseDown"/>
-                                </Border>
-                            </DockPanel>
-                        </TabItem>
-                        <TabItem Header="HANGAR">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                                <StackPanel>
-                                    <TextBlock Text="YOUR AIRCRAFT" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="Nothing here yet. Rent one below to start flying jobs: you pay per hour flown, plus fuel."
-                                               Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,6">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Fleet.Count}" Value="0">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <DataGrid ItemsSource="{Binding Fleet}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="REG" Binding="{Binding Registration}" Width="70"/>
-                                            <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="*"/>
-                                            <DataGridTextColumn Header="STATUS" Binding="{Binding OwnershipText}" SortMemberPath="Ownership" Width="120"/>
-                                            <DataGridTextColumn Header="AT" Binding="{Binding LocationIcao}" Width="55"/>
-                                            <DataGridTextColumn Header="HOURS" Binding="{Binding AirframeHours, StringFormat={}{0:F1}}" Width="55"/>
-                                            <DataGridTextColumn Header="CONDITION" Binding="{Binding ConditionText}" SortMemberPath="ConditionPct" Width="100"/>
-                                            <DataGridTextColumn Header="VALUE" Binding="{Binding ValueText}" SortMemberPath="SaleValue" Width="90"/>
-                                            <DataGridTemplateColumn Width="210">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Button Content="{Binding ActiveText}" Padding="8,2" Margin="0,2,4,2"
-                                                                    Command="{Binding DataContext.UseAircraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Content="Repair" Padding="8,2" Margin="0,2,4,2"
-                                                                    Command="{Binding DataContext.RepairAircraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Content="{Binding ReleaseText}" Padding="8,2" Margin="0,2"
-                                                                    Command="{Binding DataContext.ReleaseAircraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="RENT OR BUY" Style="{StaticResource Label}" Margin="0,0,0,2"/>
-                                    <TextBlock Text="{Binding HangarTitle}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding Catalog}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="*"/>
-                                            <DataGridTextColumn Header="LICENSE" Binding="{Binding License}" Width="60"/>
-                                            <DataGridTextColumn Header="CAPACITY" Binding="{Binding SpecText}" SortMemberPath="MaxPayloadLbs" Width="220"/>
-                                            <DataGridTextColumn Header="RENT" Binding="{Binding RentText}" SortMemberPath="RentPerHour" Width="80"/>
-                                            <DataGridTextColumn Header="PRICE" Binding="{Binding PriceText}" SortMemberPath="Price" Width="110"/>
-                                            <DataGridTemplateColumn Width="120">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Button Content="Rent" Padding="8,2" Margin="0,2,4,2"
-                                                                    Command="{Binding DataContext.RentAircraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Content="Buy" Padding="8,2" Margin="0,2"
-                                                                    Command="{Binding DataContext.BuyAircraftCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="LICENSES" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding LicenseList}">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="CODE" Binding="{Binding Code}" Width="50"/>
-                                            <DataGridTextColumn Header="LICENSE" Binding="{Binding Name}" Width="*"/>
-                                            <DataGridTextColumn Header="NEEDS" Binding="{Binding NeedsText}" SortMemberPath="MinRank" Width="170"/>
-                                            <DataGridTextColumn Header="TRAINING" Binding="{Binding CostText}" SortMemberPath="Cost" Width="100"/>
-                                            <DataGridTemplateColumn Width="70">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Button Content="{Binding StatusText}" Padding="8,2" Margin="0,2"
-                                                                Command="{Binding DataContext.TrainLicenseCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="COMPANY">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding CompanyTitle}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <DockPanel Margin="0,0,0,12">
-                                        <DockPanel.Style>
-                                            <Style TargetType="DockPanel">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasCompany}" Value="True">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </DockPanel.Style>
-                                        <Button DockPanel.Dock="Right" Content="Found company" Command="{Binding FoundCompanyCommand}" Padding="12,4" Margin="8,0,0,0"/>
-                                        <TextBox Text="{Binding NewCompanyName, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"
-                                                 ToolTip="Company name, e.g. Kilic Air"/>
-                                    </DockPanel>
-
-                                    <TextBlock Text="YOUR PILOTS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding AiPilots}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="130"/>
-                                            <DataGridTextColumn Header="SKILL" Binding="{Binding SkillText}" SortMemberPath="Skill" Width="75"/>
-                                            <DataGridTextColumn Header="SALARY" Binding="{Binding SalaryText}" SortMemberPath="SalaryPerDay" Width="90"/>
-                                            <DataGridTemplateColumn Header="AIRCRAFT" Width="230">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <ComboBox Margin="0,1" DisplayMemberPath="Text" SelectedValuePath="Id"
-                                                                  ItemsSource="{Binding DataContext.AssignableAircraft, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                  SelectedValue="{Binding AircraftKey, Mode=OneWay}"
-                                                                  SelectionChanged="AiAircraft_SelectionChanged"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                            <DataGridTextColumn Header="STATUS" Binding="{Binding StatusText}" Width="*"/>
-                                            <DataGridTextColumn Header="FLIGHTS" Binding="{Binding Flights}" Width="60"/>
-                                            <DataGridTemplateColumn Width="170">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <Button Content="{Binding DutyText}" Padding="8,2" Margin="0,2,4,2"
-                                                                    Command="{Binding DataContext.ToggleDutyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                            <Button Content="Let go" Padding="8,2" Margin="0,2"
-                                                                    Command="{Binding DataContext.FirePilotCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="APPLICANTS TODAY" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding Applicants}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
-                                            <DataGridTextColumn Header="LICENSE" Binding="{Binding License}" Width="70"/>
-                                            <DataGridTextColumn Header="SKILL" Binding="{Binding Skill}" Width="60"/>
-                                            <DataGridTextColumn Header="SALARY / DAY" Binding="{Binding SalaryPerDay, StringFormat={}{0:N0} cr}" Width="110"/>
-                                            <DataGridTextColumn Header="UP FRONT" Binding="{Binding HiringFee, StringFormat={}{0:N0} cr}" Width="100"/>
-                                            <DataGridTemplateColumn Width="70">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Button Content="Hire" Padding="8,2" Margin="0,2"
-                                                                Command="{Binding DataContext.HirePilotCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="COMPANY FLIGHTS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding CompanyLog}">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="LANDED" Binding="{Binding When}" SortMemberPath="EndUtc" Width="100"/>
-                                            <DataGridTextColumn Header="PILOT" Binding="{Binding PilotName}" Width="130"/>
-                                            <DataGridTextColumn Header="AIRCRAFT" Binding="{Binding Registration}" Width="70"/>
-                                            <DataGridTextColumn Header="ROUTE" Binding="{Binding Route}" SortMemberPath="Dep" Width="120"/>
-                                            <DataGridTextColumn Header="SCORE" Binding="{Binding Score}" Width="55"/>
-                                            <DataGridTextColumn Header="NET" Binding="{Binding NetText}" SortMemberPath="Net" Width="90"/>
-                                            <DataGridTextColumn Header="INCIDENT" Binding="{Binding Incident}" Width="*"/>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="AIRPORTS">
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,8"
-                                           Text="Your standing with each airport's customers, 0 to 100 (everyone starts at 50). Good deliveries raise it; failed, late or hard-landed jobs lower it. Higher standing means more jobs (8 to 16) and up to 10 % better pay there."/>
-                                <DataGrid ItemsSource="{Binding Standings}">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="AIRPORT" Binding="{Binding Icao}" Width="70"/>
-                                        <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
-                                        <DataGridTextColumn Header="STANDING" Binding="{Binding RepText}" SortMemberPath="Rep" Width="130"/>
-                                        <DataGridTextColumn Header="DELIVERED" Binding="{Binding JobsDone}" Width="80"/>
-                                        <DataGridTextColumn Header="FAILED" Binding="{Binding JobsFailed}" Width="70"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </DockPanel>
-                        </TabItem>
-                        <TabItem Header="LOGBOOK">
-                            <DataGrid ItemsSource="{Binding Logbook}" SelectedItem="{Binding SelectedFlight}">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="DATE" Binding="{Binding Date}" SortMemberPath="BlockOffUtc" Width="110"/>
-                                        <DataGridTextColumn Header="ROUTE" Binding="{Binding Route}" SortMemberPath="Dep" Width="120"/>
-                                        <DataGridTextColumn Header="AIRCRAFT" Binding="{Binding Aircraft}" Width="*"/>
-                                        <DataGridTextColumn Header="BLOCK" Binding="{Binding BlockMinutes, StringFormat={}{0:F0} min, TargetNullValue=''}" Width="70"/>
-                                        <DataGridTextColumn Header="LANDING" Binding="{Binding LandingVsFpm, StringFormat={}{0:F0} fpm, TargetNullValue=''}" Width="85"/>
-                                        <DataGridTextColumn Header="SCORE" Binding="{Binding Score}" Width="60"/>
-                                        <DataGridTextColumn Header="PAY" Binding="{Binding Payout, StringFormat={}{0:N0}, TargetNullValue=''}" Width="70"/>
-                                        <DataGridTextColumn Header="RESULT" Binding="{Binding Result}" Width="90"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                        </TabItem>
-                        <TabItem Header="FINANCE">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                                <StackPanel Margin="0,10,6,0">
-                                    <TextBlock Text="{Binding FinanceSummary}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,14"/>
-                                    <Grid Margin="0,0,0,14">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="3*"/>
-                                            <ColumnDefinition Width="14"/>
-                                            <ColumnDefinition Width="2*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel>
-                                            <TextBlock Text="BY WEEK" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                            <DataGrid ItemsSource="{Binding FinanceWeeks}">
-                                                <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="WEEK" Binding="{Binding Week}" Width="*"/>
-                                                    <DataGridTextColumn Header="INCOME" Binding="{Binding IncomeText}" SortMemberPath="Income" Width="90"/>
-                                                    <DataGridTextColumn Header="COSTS" Binding="{Binding CostsText}" SortMemberPath="Costs" Width="90"/>
-                                                    <DataGridTextColumn Header="PROFIT" Binding="{Binding ProfitText}" SortMemberPath="Profit" Width="90"/>
-                                                </DataGrid.Columns>
-                                            </DataGrid>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="LAST 30 DAYS BY TYPE" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                            <DataGrid ItemsSource="{Binding FinanceBreakdown}">
-                                                <DataGrid.Columns>
-                                                    <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="*"/>
-                                                    <DataGridTextColumn Header="TOTAL" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="110"/>
-                                                </DataGrid.Columns>
-                                            </DataGrid>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <TextBlock Text="BANK LOANS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <TextBlock Text="{Binding LoanLimitText}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                    <DockPanel Margin="0,0,0,4">
-                                        <Button DockPanel.Dock="Right" Content="Take loan" Command="{Binding TakeLoanCommand}" Padding="12,3" Margin="8,0,0,0"/>
-                                        <TextBlock DockPanel.Dock="Left" Text="Amount (cr)" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBox Text="{Binding LoanAmount, UpdateSourceTrigger=PropertyChanged}" MaxWidth="160" HorizontalAlignment="Left" MinWidth="120"/>
-                                    </DockPanel>
-                                    <TextBlock Text="{Binding LoanQuote}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                    <DataGrid ItemsSource="{Binding LoanList}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="BORROWED" Binding="{Binding PrincipalText}" SortMemberPath="Principal" Width="110"/>
-                                            <DataGridTextColumn Header="STILL OWED" Binding="{Binding BalanceText}" SortMemberPath="Balance" Width="110"/>
-                                            <DataGridTextColumn Header="INTEREST" Binding="{Binding RateText}" Width="100"/>
-                                            <DataGridTextColumn Header="PAYMENT" Binding="{Binding PaymentText}" Width="*"/>
-                                            <DataGridTextColumn Header="NEXT" Binding="{Binding NextText}" SortMemberPath="NextDueUtc" Width="110"/>
-                                            <DataGridTemplateColumn Width="90">
-                                                <DataGridTemplateColumn.CellTemplate>
-                                                    <DataTemplate>
-                                                        <Button Content="Pay off" Padding="8,2" Margin="0,2"
-                                                                Command="{Binding DataContext.RepayLoanCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                CommandParameter="{Binding}"/>
-                                                    </DataTemplate>
-                                                </DataGridTemplateColumn.CellTemplate>
-                                            </DataGridTemplateColumn>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="LEDGER (LAST 200 ENTRIES)" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding LedgerList}" Margin="0,0,0,12">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="WHEN" Binding="{Binding When}" SortMemberPath="TimeUtc" Width="110"/>
-                                            <DataGridTextColumn Header="TYPE" Binding="{Binding Name}" Width="130"/>
-                                            <DataGridTextColumn Header="AMOUNT" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="90"/>
-                                            <DataGridTextColumn Header="DETAILS" Binding="{Binding Note}" Width="*"/>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="CAREER">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                                <StackPanel Margin="0,10,6,0">
-                                    <TextBlock Text="{Binding CareerSummary}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-
-                                    <TextBlock Text="TODAY'S GOALS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <ItemsControl ItemsSource="{Binding DailyGoalList}" Margin="0,0,0,4">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Background="#1A2A3D" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition/>
-                                                            <ColumnDefinition Width="150"/>
-                                                            <ColumnDefinition Width="140"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Text}" VerticalAlignment="Center" FontSize="13"/>
-                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0">
-                                                            <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="6"/>
-                                                            <TextBlock Text="{Binding ProgressText}" FontSize="11" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Column="2" Text="{Binding RewardText}" Foreground="{StaticResource Good}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <TextBlock Text="{Binding DailyBonusText}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,0,0,14"/>
-
-                                    <TextBlock Text="ACHIEVEMENTS" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding AchievementList}" Margin="0,0,0,14">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="" Binding="{Binding Mark}" Width="28"/>
-                                            <DataGridTextColumn Header="ACHIEVEMENT" Binding="{Binding Title}" Width="150"/>
-                                            <DataGridTextColumn Header="GOAL" Binding="{Binding Description}" Width="*"/>
-                                            <DataGridTextColumn Header="PROGRESS" Binding="{Binding ProgressText}" SortMemberPath="Percent" Width="110"/>
-                                            <DataGridTextColumn Header="REWARD" Binding="{Binding RewardText}" SortMemberPath="RewardCr" Width="140"/>
-                                            <DataGridTextColumn Header="UNLOCKED" Binding="{Binding UnlockedText}" Width="100"/>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-
-                                    <TextBlock Text="{Binding PassportTitle}" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                    <DataGrid ItemsSource="{Binding PassportList}" Margin="0,0,0,18">
-                                        <DataGrid.Columns>
-                                            <DataGridTextColumn Header="AIRPORT" Binding="{Binding Icao}" Width="70"/>
-                                            <DataGridTextColumn Header="NAME" Binding="{Binding Name}" Width="*"/>
-                                            <DataGridTextColumn Header="CITY" Binding="{Binding City}" Width="130"/>
-                                            <DataGridTextColumn Header="COUNTRY" Binding="{Binding Country}" Width="75"/>
-                                            <DataGridTextColumn Header="VISITS" Binding="{Binding Visits}" Width="60"/>
-                                            <DataGridTextColumn Header="FIRST VISIT" Binding="{Binding FirstText}" SortMemberPath="FirstUtc" Width="105"/>
-                                        </DataGrid.Columns>
-                                    </DataGrid>
-                                    <Button Content="Start a new career..." Command="{Binding NewCareerCommand}" HorizontalAlignment="Left" Padding="12,4" Margin="0,0,0,12"
-                                            ToolTip="Deletes this career after saving a backup copy of the database, then lets you pick a name, home airport and mode"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </TabItem>
-                        <TabItem Header="CHEATS">
-                            <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                                <StackPanel Margin="0,10,6,0" MaxWidth="640" HorizontalAlignment="Left">
-                                    <TextBlock Text="Cheats change your career straight away. Money from cheats shows as Cheats in the Finance tab and doesn't count as income." 
-                                               Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,14"/>
-
-                                    <TextBlock Text="MONEY AND XP" Style="{StaticResource Label}" Margin="0,0,0,6"/>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Credits" Width="110" VerticalAlignment="Center"/>
-                                        <Button DockPanel.Dock="Right" Content="Add money" Command="{Binding CheatAddCashCommand}" Padding="12,3" Margin="8,0,0,0"/>
-                                        <TextBox Text="{Binding CheatCash, UpdateSourceTrigger=PropertyChanged}" ToolTip="A negative number takes money away"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="XP" Width="110" VerticalAlignment="Center"/>
-                                        <Button DockPanel.Dock="Right" Content="Add XP" Command="{Binding CheatAddXpCommand}" Padding="12,3" Margin="8,0,0,0"/>
-                                        <TextBox Text="{Binding CheatXp, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Flight hours" Width="110" VerticalAlignment="Center"/>
-                                        <Button DockPanel.Dock="Right" Content="Add hours" Command="{Binding CheatAddHoursCommand}" Padding="12,3" Margin="8,0,0,0"
-                                                ToolTip="Adds to your logged hours (licenses need hours). A negative number takes hours away."/>
-                                        <TextBox Text="{Binding CheatHours, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </DockPanel>
-                                    <WrapPanel Margin="0,0,0,16">
-                                        <Button Content="Next rank" Command="{Binding CheatNextRankCommand}" Padding="12,4" Margin="0,0,8,6"/>
-                                        <Button Content="Write off all loans" Command="{Binding CheatClearLoansCommand}" Padding="12,4" Margin="0,0,8,6"/>
-                                    </WrapPanel>
-
-                                    <TextBlock Text="AIRCRAFT AND LICENSES" Style="{StaticResource Label}" Margin="0,0,0,6"/>
-                                    <WrapPanel Margin="0,0,0,16">
-                                        <Button Content="Repair all my aircraft" Command="{Binding CheatRepairCommand}" Padding="12,4" Margin="0,0,8,6"/>
-                                        <Button Content="Unlock every license" Command="{Binding CheatLicensesCommand}" Padding="12,4" Margin="0,0,8,6"/>
-                                    </WrapPanel>
-
-                                    <TextBlock Text="JOBS AND PLACES" Style="{StaticResource Label}" Margin="0,0,0,6"/>
-                                    <WrapPanel Margin="0,0,0,6">
-                                        <Button Content="New job board here" Command="{Binding CheatNewBoardCommand}" Padding="12,4" Margin="0,0,8,6"/>
-                                        <Button Content="Max standing here" Command="{Binding CheatReputationCommand}" Padding="12,4" Margin="0,0,8,6"
-                                                ToolTip="Standing 100 with this airport's customers: the biggest board and the best pay"/>
-                                    </WrapPanel>
-                                    <DockPanel Margin="0,0,0,6">
-                                        <TextBlock Text="Jump to (ICAO)" Width="110" VerticalAlignment="Center"/>
-                                        <Button DockPanel.Dock="Right" Content="Jump" Command="{Binding CheatJumpCommand}" Padding="12,3" Margin="8,0,0,0"
-                                                ToolTip="Moves you and your active aircraft there, in any mode"/>
-                                        <TextBox Text="{Binding CheatAirport, UpdateSourceTrigger=PropertyChanged}" CharacterCasing="Upper" MaxLength="8"/>
-                                    </DockPanel>
-                                    <TextBlock Text="Cheats that move or change aircraft are off during a flight." Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </TabItem>
-                    </TabControl>
-                </Border>
-
-                <!-- Live flight -->
-                <Border x:Name="LivePanel" Grid.Row="1" Grid.Column="0" Style="{StaticResource Card}">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <DockPanel Grid.Row="0">
-                            <TextBlock Text="LIVE FLIGHT" Style="{StaticResource Heading}" DockPanel.Dock="Left"/>
-                            <TextBlock Text="{Binding Aircraft}" Foreground="{StaticResource Muted}" FontSize="12" HorizontalAlignment="Right"/>
-                        </DockPanel>
-                        <StackPanel Grid.Row="1" Margin="0,0,0,16">
-                            <TextBlock Text="{Binding Phase}" FontSize="28" FontWeight="Bold"/>
-                            <TextBlock Text="{Binding WaitingFor}" Foreground="{StaticResource Accent}" FontSize="15" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                        </StackPanel>
-                        <Border Grid.Row="2" Background="#1A2A3D" CornerRadius="6" Padding="12,8" Margin="0,0,0,14"
-                                Visibility="{Binding HasCurrentJob, Converter={StaticResource BoolToVis}}">
-                            <StackPanel>
-                                <TextBlock Text="{Binding CurrentJobTitle}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                <TextBlock Text="{Binding CurrentJobDetail}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                <TextBlock Text="{Binding CurrentJobDeadline}" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" Margin="0,2,0,0"/>
-                                <Button Content="Start over" Command="{Binding StartOverCommand}" HorizontalAlignment="Left" Padding="12,4" Margin="0,8,0,0"
-                                        Visibility="{Binding FlightInterrupted, Converter={StaticResource BoolToVis}}"
-                                        ToolTip="Load your aircraft at the departure airport, then press this to fly the job again from the gate with a full time limit. To give it up at no cost, press Abort."/>
-                            </StackPanel>
+                        <Border CornerRadius="6" ClipToBounds="True" MinHeight="220">
+                            <mapsui:MapControl x:Name="MapView" PreviewMouseDown="MapView_PreviewMouseDown"/>
                         </Border>
-                        <UniformGrid Grid.Row="3" Columns="4" Rows="2">
-                            <StackPanel Margin="0,0,0,14">
-                                <TextBlock Text="ALTITUDE" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding Altitude}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="ABOVE GROUND" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding Agl}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="GROUND SPEED" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding GroundSpeed}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="VERTICAL SPEED" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding VerticalSpeed}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="FUEL" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding Fuel}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="PAYLOAD" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding Payload}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                            <StackPanel>
-                                <TextBlock Text="LOAD" Style="{StaticResource Label}"/>
-                                <TextBlock Text="{Binding GForce}" Style="{StaticResource Value}"/>
-                            </StackPanel>
-                        </UniformGrid>
-                        <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,4,0,0">
-                            <Border>
-                                <Border.Style>
-                                    <Style TargetType="Border" BasedOn="{StaticResource Pill}">
+                    </DockPanel>
+                </Border>
+                </TabItem>
+                <TabItem Header="Hangar">
+                <views:HangarTab/>
+                </TabItem>
+                <TabItem Header="Company">
+                <Border Padding="24,18">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                        <StackPanel>
+                            <TextBlock Text="{Binding CompanyTitle}" Foreground="{StaticResource Muted}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <DockPanel Margin="0,0,0,12">
+                                <DockPanel.Style>
+                                    <Style TargetType="DockPanel">
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding OnGround}" Value="True">
-                                                <Setter Property="Background" Value="#1F3550"/>
+                                            <DataTrigger Binding="{Binding HasCompany}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </Border.Style>
-                                <TextBlock>
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource PillText}">
-                                            <Setter Property="Text" Value="AIRBORNE"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding OnGround}" Value="True">
-                                                    <Setter Property="Text" Value="ON GROUND"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Border>
-                            <Border>
-                                <Border.Style>
-                                    <Style TargetType="Border" BasedOn="{StaticResource Pill}">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ParkingBrake}" Value="True">
-                                                <Setter Property="Background" Value="#4A2A1A"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock>
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource PillText}">
-                                            <Setter Property="Text" Value="BRAKE RELEASED"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ParkingBrake}" Value="True">
-                                                    <Setter Property="Text" Value="PARKING BRAKE SET"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Border>
-                            <Border>
-                                <Border.Style>
-                                    <Style TargetType="Border" BasedOn="{StaticResource Pill}">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding EnginesRunning}" Value="True">
-                                                <Setter Property="Background" Value="#16352A"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock>
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource PillText}">
-                                            <Setter Property="Text" Value="ENGINES OFF"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding EnginesRunning}" Value="True">
-                                                    <Setter Property="Text" Value="ENGINES RUNNING"/>
-                                                    <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Border>
+                                </DockPanel.Style>
+                                <Button DockPanel.Dock="Right" Content="Found company" Command="{Binding FoundCompanyCommand}" Padding="12,4" Margin="8,0,0,0"/>
+                                <TextBox Text="{Binding NewCompanyName, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"
+                                         ToolTip="Company name, e.g. Kilic Air"/>
+                            </DockPanel>
+
+                            <TextBlock Text="Your pilots" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding AiPilots}" Margin="0,0,0,14">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="160"/>
+                                    <DataGridTextColumn Header="Skill" Binding="{Binding SkillText}" SortMemberPath="Skill" Width="95"/>
+                                    <DataGridTextColumn Header="Salary" Binding="{Binding SalaryText}" SortMemberPath="SalaryPerDay" Width="110"/>
+                                    <DataGridTemplateColumn Header="Aircraft" Width="290">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <ComboBox Margin="0,1" DisplayMemberPath="Text" SelectedValuePath="Id"
+                                                          ItemsSource="{Binding DataContext.AssignableAircraft, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                          SelectedValue="{Binding AircraftKey, Mode=OneWay}"
+                                                          SelectionChanged="AiAircraft_SelectionChanged"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="*"/>
+                                    <DataGridTextColumn Header="Flights" Binding="{Binding Flights}" Width="75"/>
+                                    <DataGridTemplateColumn Width="210">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button Content="{Binding DutyText}" Padding="8,2" Margin="0,2,4,2"
+                                                            Command="{Binding DataContext.ToggleDutyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                    <Button Content="Let go" Padding="8,2" Margin="0,2"
+                                                            Command="{Binding DataContext.FirePilotCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <TextBlock Text="Applicants today" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding Applicants}" Margin="0,0,0,14">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="License" Binding="{Binding License}" Width="90"/>
+                                    <DataGridTextColumn Header="Skill" Binding="{Binding Skill}" Width="75"/>
+                                    <DataGridTextColumn Header="Salary / day" Binding="{Binding SalaryPerDay, StringFormat={}{0:N0} cr}" Width="140"/>
+                                    <DataGridTextColumn Header="Up front" Binding="{Binding HiringFee, StringFormat={}{0:N0} cr}" Width="125"/>
+                                    <DataGridTemplateColumn Width="90">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="Hire" Padding="8,2" Margin="0,2"
+                                                        Command="{Binding DataContext.HirePilotCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <TextBlock Text="Company flights" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding CompanyLog}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Landed" Binding="{Binding When}" SortMemberPath="EndUtc" Width="125"/>
+                                    <DataGridTextColumn Header="Pilot" Binding="{Binding PilotName}" Width="160"/>
+                                    <DataGridTextColumn Header="Aircraft" Binding="{Binding Registration}" Width="90"/>
+                                    <DataGridTextColumn Header="Route" Binding="{Binding Route}" SortMemberPath="Dep" Width="150"/>
+                                    <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="70"/>
+                                    <DataGridTextColumn Header="Net" Binding="{Binding NetText}" SortMemberPath="Net" Width="110"/>
+                                    <DataGridTextColumn Header="Incident" Binding="{Binding Incident}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
                         </StackPanel>
-                    </Grid>
+                    </ScrollViewer>
                 </Border>
-
-                <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource Card}" Height="{Binding ActualHeight, ElementName=LivePanel}">
+                </TabItem>
+                <TabItem Header="Airports">
+                <Border Padding="24,18">
                     <DockPanel>
-                        <TextBlock DockPanel.Dock="Top" Text="FLIGHT EVENTS" Style="{StaticResource Heading}"/>
-                        <ListBox ItemsSource="{Binding Events}" Background="Transparent" BorderThickness="0"
-                                 Foreground="{StaticResource Text}" FontFamily="Consolas" FontSize="12"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,2"/>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
+                        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13.5" Margin="0,0,0,8"
+                                   Text="Your standing with each airport's customers, 0 to 100 (everyone starts at 50). Good deliveries raise it; failed, late or hard-landed jobs lower it. Higher standing means more jobs (8 to 16) and up to 10 % better pay there."/>
+                        <DataGrid ItemsSource="{Binding Standings}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Airport" Binding="{Binding Icao}" Width="90"/>
+                                <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                                <DataGridTextColumn Header="Standing" Binding="{Binding RepText}" SortMemberPath="Rep" Width="160"/>
+                                <DataGridTextColumn Header="Delivered" Binding="{Binding JobsDone}" Width="100"/>
+                                <DataGridTextColumn Header="Failed" Binding="{Binding JobsFailed}" Width="90"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
                     </DockPanel>
                 </Border>
-
-                <!-- Result overlay -->
-                <Border Grid.Row="0" Grid.ColumnSpan="2" Style="{StaticResource Card}" Background="#132238" BorderBrush="{StaticResource Accent}"
-                        Visibility="{Binding HasResult, Converter={StaticResource BoolToVis}}">
-                    <DockPanel>
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                            <Button DockPanel.Dock="Right" Content="Close" Command="{Binding DismissResultCommand}" Padding="12,4"/>
-                            <TextBlock Text="{Binding ResultTitle}" FontSize="20" FontWeight="Bold"/>
-                        </DockPanel>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
-                            <TextBlock Text="{Binding ResultBody}" FontFamily="Consolas" FontSize="14" TextWrapping="Wrap" LineHeight="22"/>
-                        </ScrollViewer>
-                    </DockPanel>
+                </TabItem>
+                <TabItem Header="Logbook">
+                <Border Padding="24,18">
+                    <DataGrid ItemsSource="{Binding Logbook}" SelectedItem="{Binding SelectedFlight}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Date" Binding="{Binding Date}" SortMemberPath="BlockOffUtc" Width="140"/>
+                                <DataGridTextColumn Header="Route" Binding="{Binding Route}" SortMemberPath="Dep" Width="150"/>
+                                <DataGridTextColumn Header="Aircraft" Binding="{Binding Aircraft}" Width="*"/>
+                                <DataGridTextColumn Header="Block" Binding="{Binding BlockMinutes, StringFormat={}{0:F0} min, TargetNullValue=''}" Width="90"/>
+                                <DataGridTextColumn Header="Landing" Binding="{Binding LandingVsFpm, StringFormat={}{0:F0} fpm, TargetNullValue=''}" Width="105"/>
+                                <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="75"/>
+                                <DataGridTextColumn Header="Pay" Binding="{Binding Payout, StringFormat={}{0:N0}, TargetNullValue=''}" Width="90"/>
+                                <DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="110"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
                 </Border>
-            </Grid>
-        </Grid>
+                </TabItem>
+                <TabItem Header="Finance">
+                <Border Padding="24,18">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                        <StackPanel Margin="0,10,6,0">
+                            <TextBlock Text="{Binding FinanceSummary}" FontSize="14" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="2*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="By week" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                                    <DataGrid ItemsSource="{Binding FinanceWeeks}">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Week" Binding="{Binding Week}" Width="*"/>
+                                            <DataGridTextColumn Header="Income" Binding="{Binding IncomeText}" SortMemberPath="Income" Width="110"/>
+                                            <DataGridTextColumn Header="Costs" Binding="{Binding CostsText}" SortMemberPath="Costs" Width="110"/>
+                                            <DataGridTextColumn Header="Profit" Binding="{Binding ProfitText}" SortMemberPath="Profit" Width="110"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Last 30 days by type" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                                    <DataGrid ItemsSource="{Binding FinanceBreakdown}">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Type" Binding="{Binding Name}" Width="*"/>
+                                            <DataGridTextColumn Header="Total" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="140"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="Bank loans" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <TextBlock Text="{Binding LoanLimitText}" Foreground="{StaticResource Muted}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                            <DockPanel Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="Take loan" Command="{Binding TakeLoanCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                <TextBlock DockPanel.Dock="Left" Text="Amount (cr)" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox Text="{Binding LoanAmount, UpdateSourceTrigger=PropertyChanged}" MaxWidth="160" HorizontalAlignment="Left" MinWidth="120"/>
+                            </DockPanel>
+                            <TextBlock Text="{Binding LoanQuote}" Foreground="{StaticResource Muted}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <DataGrid ItemsSource="{Binding LoanList}" Margin="0,0,0,14">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Borrowed" Binding="{Binding PrincipalText}" SortMemberPath="Principal" Width="140"/>
+                                    <DataGridTextColumn Header="Still owed" Binding="{Binding BalanceText}" SortMemberPath="Balance" Width="140"/>
+                                    <DataGridTextColumn Header="Interest" Binding="{Binding RateText}" Width="125"/>
+                                    <DataGridTextColumn Header="Payment" Binding="{Binding PaymentText}" Width="*"/>
+                                    <DataGridTextColumn Header="Next" Binding="{Binding NextText}" SortMemberPath="NextDueUtc" Width="140"/>
+                                    <DataGridTemplateColumn Width="110">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Button Content="Pay off" Padding="8,2" Margin="0,2"
+                                                        Command="{Binding DataContext.RepayLoanCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <TextBlock Text="Ledger (last 200 entries)" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding LedgerList}" Margin="0,0,0,12">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="When" Binding="{Binding When}" SortMemberPath="TimeUtc" Width="140"/>
+                                    <DataGridTextColumn Header="Type" Binding="{Binding Name}" Width="160"/>
+                                    <DataGridTextColumn Header="Amount" Binding="{Binding AmountText}" SortMemberPath="Amount" Width="110"/>
+                                    <DataGridTextColumn Header="Details" Binding="{Binding Note}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+                </TabItem>
+                <TabItem Header="Career">
+                <Border Padding="24,18">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                        <StackPanel Margin="0,10,6,0">
+                            <Border Style="{StaticResource Card}" Margin="0,0,0,18">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,30,0">
+                                    <DockPanel LastChildFill="False">
+                                        <TextBlock Text="{Binding PilotName}" FontSize="24" FontWeight="Bold" MaxWidth="320" TextTrimming="CharacterEllipsis"/>
+                                        <Button Content="Rename" Command="{Binding RenamePilotCommand}" Padding="10,4" FontSize="13" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                                    </DockPanel>
+                                    <TextBlock Foreground="{StaticResource Soft}" FontSize="14" Margin="0,4,0,10"><Run Text="{Binding RankTitle, Mode=OneWay}"/><Run Text=", "/><Run Text="{Binding ModeText, Mode=OneWay}"/></TextBlock>
+                                    <ProgressBar Value="{Binding RankProgress, Mode=OneWay}" Maximum="1" Height="6"/>
+                                    <TextBlock Text="{Binding XpText}" Style="{StaticResource Label}" Margin="0,6,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <UniformGrid Columns="3">
+                                        <StackPanel><TextBlock Text="Cash" Style="{StaticResource Label}"/><TextBlock Text="{Binding CashText}" FontSize="17" FontWeight="Bold"/></StackPanel>
+                                        <StackPanel><TextBlock Text="Flight time" Style="{StaticResource Label}"/><TextBlock Text="{Binding HoursText}" FontSize="17" FontWeight="Bold"/></StackPanel>
+                                        <StackPanel><TextBlock Text="Location" Style="{StaticResource Label}"/><TextBlock Text="{Binding CurrentAirport}" FontSize="17" FontWeight="Bold"/></StackPanel>
+                                    </UniformGrid>
+                                    <TextBlock Text="Aircraft" Style="{StaticResource Label}" Margin="0,12,0,2"/>
+                                    <TextBlock Text="{Binding AircraftText}" FontSize="15" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="{Binding CareerSummary}" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <TextBlock Text="Today's goals" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <ItemsControl ItemsSource="{Binding DailyGoalList}" Margin="0,0,0,4">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="#263746" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition/>
+                                                    <ColumnDefinition Width="170"/>
+                                                    <ColumnDefinition Width="170"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Text}" VerticalAlignment="Center" FontSize="13"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0">
+                                                    <ProgressBar Value="{Binding Percent, Mode=OneWay}" Maximum="100" Height="6"/>
+                                                    <TextBlock Text="{Binding ProgressText}" FontSize="13" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="2" Text="{Binding RewardText}" Foreground="{StaticResource Good}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="{Binding DailyBonusText}" Foreground="{StaticResource Muted}" FontSize="13.5" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Achievements" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding AchievementList}" Margin="0,0,0,14">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="" Binding="{Binding Mark}" Width="28"/>
+                                    <DataGridTextColumn Header="Achievement" Binding="{Binding Title}" Width="190"/>
+                                    <DataGridTextColumn Header="Goal" Binding="{Binding Description}" Width="*"/>
+                                    <DataGridTextColumn Header="Progress" Binding="{Binding ProgressText}" SortMemberPath="Percent" Width="140"/>
+                                    <DataGridTextColumn Header="Reward" Binding="{Binding RewardText}" SortMemberPath="RewardCr" Width="175"/>
+                                    <DataGridTextColumn Header="Unlocked" Binding="{Binding UnlockedText}" Width="125"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+                            <TextBlock Text="{Binding PassportTitle}" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,6"/>
+                            <DataGrid ItemsSource="{Binding PassportList}" Margin="0,0,0,18">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Airport" Binding="{Binding Icao}" Width="90"/>
+                                    <DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="City" Binding="{Binding City}" Width="160"/>
+                                    <DataGridTextColumn Header="Country" Binding="{Binding Country}" Width="95"/>
+                                    <DataGridTextColumn Header="Visits" Binding="{Binding Visits}" Width="75"/>
+                                    <DataGridTextColumn Header="First visit" Binding="{Binding FirstText}" SortMemberPath="FirstUtc" Width="130"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <Button Content="Start a new career..." Command="{Binding NewCareerCommand}" HorizontalAlignment="Left" Padding="12,4" Margin="0,0,0,12"
+                                    ToolTip="Deletes this career after saving a backup copy of the database, then lets you pick a name, home airport and mode"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+                </TabItem>
+                <TabItem Header="Cheats">
+                <Border Padding="24,18">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" PreviewMouseWheel="PageScroll_PreviewMouseWheel">
+                        <StackPanel Margin="0,10,6,0" MaxWidth="640" HorizontalAlignment="Left">
+                            <TextBlock Text="Cheats change your career straight away. Money from cheats shows as Cheats in the Finance tab and doesn't count as income." 
+                                       Foreground="{StaticResource Muted}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Money and XP" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,8"/>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="Credits" Width="130" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="Add money" Command="{Binding CheatAddCashCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                <TextBox Text="{Binding CheatCash, UpdateSourceTrigger=PropertyChanged}" ToolTip="A negative number takes money away"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="XP" Width="130" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="Add XP" Command="{Binding CheatAddXpCommand}" Padding="12,3" Margin="8,0,0,0"/>
+                                <TextBox Text="{Binding CheatXp, UpdateSourceTrigger=PropertyChanged}"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="Flight hours" Width="130" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="Add hours" Command="{Binding CheatAddHoursCommand}" Padding="12,3" Margin="8,0,0,0"
+                                        ToolTip="Adds to your logged hours (licenses need hours). A negative number takes hours away."/>
+                                <TextBox Text="{Binding CheatHours, UpdateSourceTrigger=PropertyChanged}"/>
+                            </DockPanel>
+                            <WrapPanel Margin="0,0,0,16">
+                                <Button Content="Next rank" Command="{Binding CheatNextRankCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                <Button Content="Write off all loans" Command="{Binding CheatClearLoansCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                            </WrapPanel>
+
+                            <TextBlock Text="Aircraft and licenses" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,8"/>
+                            <WrapPanel Margin="0,0,0,16">
+                                <Button Content="Repair all my aircraft" Command="{Binding CheatRepairCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                <Button Content="Unlock every license" Command="{Binding CheatLicensesCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                            </WrapPanel>
+
+                            <TextBlock Text="Jobs and places" Style="{StaticResource Heading}" FontSize="17" Margin="0,0,0,8"/>
+                            <WrapPanel Margin="0,0,0,6">
+                                <Button Content="New job board here" Command="{Binding CheatNewBoardCommand}" Padding="12,4" Margin="0,0,8,6"/>
+                                <Button Content="Max standing here" Command="{Binding CheatReputationCommand}" Padding="12,4" Margin="0,0,8,6"
+                                        ToolTip="Standing 100 with this airport's customers: the biggest board and the best pay"/>
+                            </WrapPanel>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock Text="Jump to (ICAO)" Width="130" VerticalAlignment="Center"/>
+                                <Button DockPanel.Dock="Right" Content="Jump" Command="{Binding CheatJumpCommand}" Padding="12,3" Margin="8,0,0,0"
+                                        ToolTip="Moves you and your active aircraft there, in any mode"/>
+                                <TextBox Text="{Binding CheatAirport, UpdateSourceTrigger=PropertyChanged}" CharacterCasing="Upper" MaxLength="8"/>
+                            </DockPanel>
+                            <TextBlock Text="Cheats that move or change aircraft are off during a flight." Foreground="{StaticResource Muted}" FontSize="13" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+                </TabItem>
+            </TabControl>
+        </DockPanel>
+        <views:FlightCards/>
     </Grid>
 </Window>

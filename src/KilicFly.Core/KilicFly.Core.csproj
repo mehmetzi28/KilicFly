@@ -3,4 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Coastlines for the job board map: Natural Earth 1:10m land (public domain), packed. See Coastlines.cs. -->
+    <EmbeddedResource Include="Data\land.bin.gz" LogicalName="land.bin.gz" />
+  </ItemGroup>
 </Project>
