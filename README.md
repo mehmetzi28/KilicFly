@@ -13,6 +13,7 @@ state machine, the scoring rules and the SQLite database, driven by a console pr
 | `src/KilicFly.Sim` | `SimConnectClient`: connects, auto-reconnects, streams `Telemetry` every sim frame | Core, MSFS SDK |
 | `src/KilicFly.App` | Desktop app (WPF): job board, hangar, map, live flight bar, company, logbook, finance, career | all of the above |
 | `src/KilicFly.Probe` | Console app: live telemetry, CSV import, track and score a flight | all of the above |
+| `connector` | The KilicFly app for the MSFS 2024 tablet (JavaScript). `npm install && npm run build && npm test` | Node, only to change it |
 | `tests/KilicFly.Tests` | 15 tests: full flight, hard landing, bounce, diversion, teleport, rejected takeoff, import | Core, Data |
 
 
@@ -49,6 +50,13 @@ dotnet run --project src/KilicFly.App
 
 Pick a job on the board and press **Fly this job**, or press **New free flight** at the bottom. The bar at the
 bottom then says what to do next.
+
+### Flight plans in MSFS 2024
+
+MSFS 2024 ignores plans sent over SimConnect. In KilicFly, open **Flight options** and press **Install** next to
+"MSFS 2024 tablet connector", then restart MSFS. From then on **Send plan** loads the route into the tablet's flight
+planner, the aircraft's GPS and ATC, and KilicFly says what MSFS confirmed. The app talks to KilicFly on this PC only
+(`127.0.0.1:47824`). MSFS 2020 still gets plans over SimConnect.
 
 For `fly`: spawn parked at the departure airport, set the parking brake and wait 60 s for
 boarding, then taxi, fly, land, park with the brake set and engines off, and wait 60 s for

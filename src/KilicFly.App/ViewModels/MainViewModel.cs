@@ -55,6 +55,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         _session.ConnectionChanged += (up, name) => _ui.InvokeAsync(() =>
         {
+            _simName = name;
             IsConnected = up;
             ConnectionText = up ? $"Connected to {name}" : "Waiting for MSFS ...";
         });
@@ -902,8 +903,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private Task SendPlan() => SendPlanAsync(Departure.Trim(), Arrival.Trim());
 
     /// <summary>
-    /// Builds a realistic plan for the aircraft in use, saves it as a .PLN and asks MSFS to load it through
-    /// SimConnect. The file is the fallback: load it from the sim's world map if the sim doesn't take it.
+    /// Builds a realistic plan for the aircraft in use, saves it as a .PLN and gives it to MSFS: through the tablet
+    /// connector in MSFS 2024, through SimConnect in MSFS 2020. The file is the fallback for loading it by hand.
     /// </summary>
     private async Task SendPlanAsync(string depIcao, string arrIcao)
     {
@@ -943,6 +944,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task LoadPlanInSim(string path)
     {
+        if (OfferToTablet(path)) return;
+
         var sentAt = DateTime.UtcNow;
         if (!_session.LoadFlightPlan(Path.ChangeExtension(path, null)))
         {
@@ -950,6 +953,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         await Task.Delay(TimeSpan.FromSeconds(2));
+        if (!IsMsfs2020)
+        {
+            AddLog("MSFS 2024 usually ignores plans sent this way. Install the tablet connector in Flight options, " +
+                   $"or open the plan yourself in the tablet's flight planner: {path}");
+            return;
+        }
         AddLog(_session.LastSimExceptionUtc >= sentAt
             ? $"MSFS didn't accept the plan through SimConnect. Load it from the world map instead: {path}"
             : $"Sent to MSFS. If it doesn't show in the flight planner or GPS, load {path} from the world map.");
@@ -1195,6 +1204,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Ready = true;
         RefreshBoard();
         if (save is not null) RestoreFlight(save);
+        StartConnector();
         _session.Start();
         CompanyTick();
         _companyTimer.Start();
@@ -1372,6 +1382,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _uiTimer.Stop();
         _companyTimer.Stop();
+        _connector.Dispose();
         _session.Dispose();
     }
 }
