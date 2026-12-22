@@ -98,7 +98,23 @@
                 <RowDefinition Height="*" MinHeight="160"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <c:RouteMap Origin="{Binding MapOrigin}" Area="{Binding MapArea}" Spots="{Binding MapSpots}" Chosen="{Binding MapChosen}" ChooseCommand="{Binding ChooseAirportCommand}"/>
+            <c:RouteMap x:Name="Map" Origin="{Binding MapOrigin}" Area="{Binding MapArea}" Spots="{Binding MapSpots}" Chosen="{Binding MapChosen}" ChooseCommand="{Binding ChooseAirportCommand}"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16">
+                <StackPanel.Resources>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Setter Property="Background" Value="{StaticResource Panel}"/>
+                        <Setter Property="Height" Value="36"/>
+                        <Setter Property="Margin" Value="8,0,0,0"/>
+                    </Style>
+                </StackPanel.Resources>
+                <Button Content="Show all jobs" Click="ShowAll_Click" Visibility="{Binding IsMoved, ElementName=Map, Converter={StaticResource BoolToVis}}"/>
+                <Button Width="36" Padding="0" Click="ZoomOut_Click" ToolTip="Zoom out" AutomationProperties.Name="Zoom out">
+                    <Path Data="M0,7H14" Width="14" Height="14" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+                </Button>
+                <Button Width="36" Padding="0" Click="ZoomIn_Click" ToolTip="Zoom in" AutomationProperties.Name="Zoom in">
+                    <Path Data="M0,7H14M7,0V14" Width="14" Height="14" Stroke="{StaticResource Text}" StrokeThickness="2"/>
+                </Button>
+            </StackPanel>
 
             <Border Grid.Row="1" Background="{StaticResource Deep}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" x:Name="Details"
                     Visibility="{Binding HasSelection, Converter={StaticResource BoolToVis}}">

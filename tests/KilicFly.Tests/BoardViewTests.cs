@@ -153,6 +153,100 @@ public class BoardViewTests
     }
 
     [Fact]
+    public void Map_zooms_around_the_mouse_and_follows_a_drag()
+    {
+        var v = RouteMapView.Fit(Izmir, [Antalya, Ankara], Antalya, 900, 500);
+        var (x, y) = v.Project(Antalya.Lat, Antalya.Lon);
+        var closer = v.Zoomed(3, x, y);
+        Assert.Equal(3 * v.PxPerDeg, closer.PxPerDeg, 6);
+        At(closer, Antalya, x, y);
+
+        var (lat, lon) = closer.PlaceAt(200, 100);
+        var dragged = closer.WithPlaceAt(lat, lon, 650, 420);
+        At(dragged, new("", lat, lon), 650, 420);
+        Assert.Equal(closer.PxPerDeg, dragged.PxPerDeg);
+
+        static void At(RouteMapView view, MapSpot s, double x, double y)
+        {
+            var (px, py) = view.Project(s.Lat, s.Lon);
+            Assert.Equal(x, px, 6);
+            Assert.Equal(y, py, 6);
+        }
+    }
+
+    [Fact]
+    public void Map_stops_at_the_whole_world_and_at_the_poles()
+    {
+        var v = RouteMapView.Fit(Izmir, [Antalya], null, 900, 500);
+        var world = v;
+        for (var i = 0; i < 60; i++) world = world.Zoomed(0.8, 700, 60);
+        Assert.InRange(world.DegHigh, 80, 180);
+        Assert.InRange(world.DegWide, 180, 365);
+        Assert.Equal(world, world.Zoomed(0.8, 700, 60));
+
+        var close = v;
+        for (var i = 0; i < 60; i++) close = close.Zoomed(1.25, 450, 250);
+        Assert.InRange(close.DegHigh * 60, 15, 25);
+
+        var north = v;
+        for (var i = 0; i < 40; i++) north = north.Zoomed(1, 450, 250).WithPlaceAt(north.PlaceAt(0, 0).Lat, north.Lon, 450, 500);
+        Assert.InRange(north.Lat + north.DegHigh / 2, 80, 90);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(60)]
+    [InlineData(0.05)]
+    public void Leaving_out_far_coast_points_changes_nothing_in_the_window(double zoom)
+    {
+        var v = RouteMapView.Fit(Izmir, [Antalya, Ankara], null, 900, 500).Zoomed(zoom, 300, 200);
+        var all = Coastlines.Rings.Sum(r => r.Lon.Length);
+        var kept = 0;
+        var traced = new List<List<(double X, double Y, bool Shore)>>();
+        foreach (var r in Coastlines.Rings)
+        {
+            traced.Add(Coastlines.Trace(r, v));
+            kept += traced[^1].Count;
+        }
+        Assert.True(kept < all / 4, $"{kept} of {all} points kept");
+
+        // A grid of points off the pixel lines, compared with the full coastline.
+        int differ = 0, land = 0, n = 0;
+        for (var x = 7.3; x < 900; x += 40)
+            for (var y = 5.7; y < 500; y += 40)
+            {
+                var full = false;
+                foreach (var r in Coastlines.Rings)
+                {
+                    var (_, top) = v.ProjectUnwrapped(r.MaxLat, 0);
+                    var (_, bottom) = v.ProjectUnwrapped(r.MinLat, 0);
+                    if (y < top || y > bottom) continue;
+                    full ^= Inside(r.Lon.Length, i => v.ProjectUnwrapped(r.Lat[i], r.Lon[i]), x, y);
+                }
+                var quick = traced.Aggregate(false, (a, t) => a ^ Inside(t.Count, i => (t[i].X, t[i].Y), x, y));
+                n++;
+                if (full) land++;
+                if (full != quick) differ++;
+            }
+        Assert.InRange(land, 1, n);
+        Assert.InRange(differ, 0, n / 100); // points closer than a pixel to the shore may fall on either side
+
+        static bool Inside(int count, Func<int, (double X, double Y)> at, double x, double y)
+        {
+            var inside = false;
+            var b = at(count - 1);
+            for (var i = 0; i < count; i++)
+            {
+                var a = at(i);
+                if (a.Y > y != b.Y > y && x < (b.X - a.X) * (y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+                b = a;
+            }
+            return inside;
+        }
+    }
+
+    [Fact]
     public void Route_line_starts_and_ends_at_the_airports_and_ring_points_are_at_their_distance()
     {
         var line = RouteMapView.GreatCircle(Izmir.Lat, Izmir.Lon, 40.64, -73.78);
@@ -181,6 +275,14 @@ public class BoardViewTests
                 if (r.Lat[i] > lat != r.Lat[j] > lat && lon < (r.Lon[j] - r.Lon[i]) * (lat - r.Lat[i]) / (r.Lat[j] - r.Lat[i]) + r.Lon[i])
                     inside = !inside;
         Assert.Equal(land, inside);
+    }
+
+    [Fact]
+    public void No_coastline_runs_around_the_world()
+    {
+        foreach (var r in Coastlines.Rings.Where(r => r.MinLat > -80)) // Antarctica really does
+            for (int i = 0, j = r.Lon.Length - 1; i < r.Lon.Length; j = i++)
+                Assert.True(Math.Abs(r.Lon[i] - r.Lon[j]) < 90, $"{r.Lon[j]} to {r.Lon[i]} at {r.Lat[i]}");
     }
 
     // ---------- photos ----------

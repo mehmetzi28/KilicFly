@@ -16,6 +16,46 @@ public static class Coastlines
 
     public static IReadOnlyList<CoastRing> Rings => Loaded.Value;
 
+    /// <summary>
+    /// The ring in screen units, with the points that make no difference inside the window left out. That keeps the map
+    /// quick while it is dragged. Shore is false for the line to a point that only cuts land along the 180th meridian.
+    /// </summary>
+    public static List<(double X, double Y, bool Shore)> Trace(CoastRing ring, RouteMapView v, int turn = 0)
+    {
+        const double Edge = 20;
+        // Which sides of the window a point is beyond. Points in a row beyond the same side can't draw anything inside it.
+        int Beyond(double x, double y) =>
+            (x < -Edge ? 1 : x > v.Width + Edge ? 2 : 0) | (y < -Edge ? 4 : y > v.Height + Edge ? 8 : 0);
+
+        var (lastX, lastY) = v.ProjectUnwrapped(ring.Lat[0], ring.Lon[0] + turn);
+        var points = new List<(double X, double Y, bool Shore)> { (lastX, lastY, true) };
+        var side = Beyond(lastX, lastY);
+        (double X, double Y, bool Shore)? held = null;
+        for (var i = 1; i < ring.Lon.Length; i++)
+        {
+            var (x, y) = v.ProjectUnwrapped(ring.Lat[i], ring.Lon[i] + turn);
+            var shore = !(Math.Abs(ring.Lon[i]) > 179.99f && Math.Abs(ring.Lon[i - 1]) > 179.99f);
+            var beyond = Beyond(x, y);
+            if ((side & beyond) == 0 && held is { } h)
+            {
+                points.Add(h);
+                (lastX, lastY, held) = (h.X, h.Y, null);
+                side = Beyond(h.X, h.Y);
+            }
+            if ((side & beyond) != 0)
+            {
+                side &= beyond;
+                held = (x, y, shore);
+                continue;
+            }
+            if (Math.Abs(x - lastX) + Math.Abs(y - lastY) < 0.8) continue;
+            points.Add((x, y, shore));
+            (lastX, lastY, side) = (x, y, beyond);
+        }
+        if (held is { } end) points.Add(end);
+        return points;
+    }
+
     private static IReadOnlyList<CoastRing> Load()
     {
         using var packed = typeof(Coastlines).Assembly.GetManifestResourceStream("land.bin.gz")
@@ -40,9 +80,29 @@ public static class Coastlines
                 lon[i] = x / 1000f;
                 lat[i] = y / 1000f;
             }
+            Unwrap(lon);
             rings[r] = new CoastRing(lon, lat, lon.Min(), lon.Max(), lat.Min(), lat.Max());
         }
         return rings;
+    }
+
+    /// <summary>
+    /// Lets land that reaches the 180th meridian carry on past it (181 instead of -179), so its outline doesn't jump
+    /// around the world. Antarctica really goes around, and stays as it is.
+    /// </summary>
+    private static void Unwrap(float[] lon)
+    {
+        var start = 0;
+        for (var i = 1; i < lon.Length; i++)
+            if (Math.Abs(lon[i]) < Math.Abs(lon[start])) start = i;
+        var whole = (float[])lon.Clone();
+        for (var n = 1; n < lon.Length; n++)
+        {
+            int at = (start + n) % lon.Length, before = (start + n - 1) % lon.Length;
+            if (lon[at] - whole[before] > 180) whole[at] = lon[at] - 360;
+            else if (lon[at] - whole[before] < -180) whole[at] = lon[at] + 360;
+        }
+        if (Math.Abs(whole[start] - whole[(start + lon.Length - 1) % lon.Length]) < 180) whole.CopyTo(lon, 0);
     }
 
     private static int ReadUnsigned(byte[] data, ref int at)
