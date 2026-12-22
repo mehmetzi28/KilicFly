@@ -94,52 +94,94 @@ public static class JobGenerator
             var (dest, nm) = near[rng.Next(near.Count)];
             if (!used.Add((kind, dest.Icao))) continue;
 
-            int payload, pax = 0;
-            string desc;
-            double load;
-            switch (kind)
-            {
-                case JobKind.Charter:
-                    pax = rng.Next(1, ac.Seats + 1);
-                    payload = Math.Min(ac.MaxPayloadLbs, pax * PassengerLbs);
-                    desc = pax == 1 ? "1 passenger" : $"{pax} passengers";
-                    load = (double)pax / ac.Seats;
-                    break;
-                case JobKind.Bush:
-                    payload = Round10(ac.MaxPayloadLbs * (0.3 + 0.4 * rng.NextDouble()));
-                    desc = BushItems[rng.Next(BushItems.Length)];
-                    load = (double)payload / ac.MaxPayloadLbs;
-                    break;
-                case JobKind.Medical:
-                    payload = Math.Min(ac.MaxPayloadLbs, Round10(250 + 150 * rng.NextDouble()));
-                    desc = MedicalItems[rng.Next(MedicalItems.Length)];
-                    load = 1; // urgency, not weight, drives the price
-                    break;
-                default:
-                    payload = Round10(ac.MaxPayloadLbs * (0.4 + 0.6 * rng.NextDouble()));
-                    desc = CargoItems[rng.Next(CargoItems.Length)];
-                    load = (double)payload / ac.MaxPayloadLbs;
-                    break;
-            }
-
-            // Specials: an urgent shipment (1.5x, time limit) or a VIP charter (2x, time limit).
-            var special = rng.NextDouble();
-            var urgent = kind == JobKind.Cargo && special < 0.12;
-            var vip = kind == JobKind.Charter && special < 0.10;
-            if (urgent) desc = $"URGENT {desc}";
-            if (vip) desc = $"VIP {desc}";
-
-            var kindMult = KindMultiplier(kind) * (urgent ? 1.5 : vip ? 2.0 : 1.0);
-            var rankMult = 1 + 0.05 * (Math.Max(1, rank) - 1);
-            var reward = Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * kindMult * rankMult * CapacityMultiplier(ac) * payMultiplier);
-            var xp = (int)Math.Round((30 + nm * 0.8) * kindMult);
-            // Air time at cruise plus 25 %, and 25 minutes for boarding, taxi, climb and approach (big airports need it).
-            int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 25) : null;
-
-            offers.Add(new JobOffer(kind, origin.Icao, dest.Icao, Math.Round(nm, 1), payload, pax, desc, reward, xp, limit,
-                nowUtc.AddHours(urgent || vip ? 1 + rng.Next(3) : 4 + rng.Next(21)), ac.License));
+            offers.Add(MakeOffer(kind, origin, dest, nm, ac, rank, rng, nowUtc, payMultiplier));
         }
         return offers;
+    }
+
+    private static JobOffer MakeOffer(JobKind kind, AirportRef origin, JobAirport dest, double nm, AircraftClass ac, int rank,
+        Random rng, DateTime nowUtc, double payMultiplier)
+    {
+        int payload, pax = 0;
+        string desc;
+        double load;
+        switch (kind)
+        {
+            case JobKind.Charter:
+                pax = rng.Next(1, ac.Seats + 1);
+                payload = Math.Min(ac.MaxPayloadLbs, pax * PassengerLbs);
+                desc = pax == 1 ? "1 passenger" : $"{pax} passengers";
+                load = (double)pax / ac.Seats;
+                break;
+            case JobKind.Bush:
+                payload = Round10(ac.MaxPayloadLbs * (0.3 + 0.4 * rng.NextDouble()));
+                desc = BushItems[rng.Next(BushItems.Length)];
+                load = (double)payload / ac.MaxPayloadLbs;
+                break;
+            case JobKind.Medical:
+                payload = Math.Min(ac.MaxPayloadLbs, Round10(250 + 150 * rng.NextDouble()));
+                desc = MedicalItems[rng.Next(MedicalItems.Length)];
+                load = 1; // urgency, not weight, drives the price
+                break;
+            default:
+                payload = Round10(ac.MaxPayloadLbs * (0.4 + 0.6 * rng.NextDouble()));
+                desc = CargoItems[rng.Next(CargoItems.Length)];
+                load = (double)payload / ac.MaxPayloadLbs;
+                break;
+        }
+
+        // Specials: an urgent shipment (1.5x, time limit) or a VIP charter (2x, time limit).
+        var special = rng.NextDouble();
+        var urgent = kind == JobKind.Cargo && special < 0.12;
+        var vip = kind == JobKind.Charter && special < 0.10;
+        if (urgent) desc = $"URGENT {desc}";
+        if (vip) desc = $"VIP {desc}";
+
+        var kindMult = KindMultiplier(kind) * (urgent ? 1.5 : vip ? 2.0 : 1.0);
+        var rankMult = 1 + 0.05 * (Math.Max(1, rank) - 1);
+        var reward = Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * kindMult * rankMult * CapacityMultiplier(ac) * payMultiplier);
+        var xp = (int)Math.Round((30 + nm * 0.8) * kindMult);
+        // Air time at cruise plus 25 %, and 25 minutes for boarding, taxi, climb and approach (big airports need it).
+        int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 25) : null;
+
+        return new JobOffer(kind, origin.Icao, dest.Icao, Math.Round(nm, 1), payload, pax, desc, reward, xp, limit,
+            nowUtc.AddHours(urgent || vip ? 1 + rng.Next(3) : 4 + rng.Next(21)), ac.License);
+    }
+
+    public const int RequestedOffers = 3;
+
+    /// <summary>
+    /// Offers to one airport the pilot asked for, mixing the kinds that suit it. The usual limits for the aircraft hold,
+    /// and the pay is the same as for any other job over that distance.
+    /// </summary>
+    public static IReadOnlyList<JobOffer> GenerateTo(
+        AirportRef origin, JobAirport dest, AircraftClass ac, int rank, int count, Random rng, DateTime nowUtc, double payMultiplier = 1)
+    {
+        var nm = Geo.DistanceNm(origin.Lat, origin.Lon, dest.Lat, dest.Lon);
+        if (DestinationProblem(origin, dest, ac) is not null) return [];
+        var kinds = new List<JobKind> { JobKind.Cargo };
+        if (dest.Type is "medium_airport" or "large_airport" && nm <= ac.RangeNm * 0.7) kinds.Add(JobKind.Charter);
+        if (dest.Type == "small_airport" && (!dest.Paved || dest.LongestRunwayFt < 3_500) && nm <= Math.Min(150, ac.RangeNm * 0.5)) kinds.Add(JobKind.Bush);
+        if (nm <= Math.Min(200, ac.RangeNm * 0.4)) kinds.Add(JobKind.Medical);
+        return Enumerable.Range(0, Math.Max(0, count))
+            .Select(i => MakeOffer(kinds[i % kinds.Count], origin, dest, nm, ac, rank, rng, nowUtc, payMultiplier))
+            .ToList();
+    }
+
+    public const double MinRequestNm = 10;
+
+    /// <summary>Why no job can go to this airport in this aircraft, or null when one can.</summary>
+    public static string? DestinationProblem(AirportRef origin, JobAirport dest, AircraftClass ac)
+    {
+        if (dest.Type is not ("small_airport" or "medium_airport" or "large_airport")) return $"{dest.Icao} is not an airport for aeroplanes";
+        var nm = Geo.DistanceNm(origin.Lat, origin.Lon, dest.Lat, dest.Lon);
+        if (dest.Icao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase)) return $"You are already at {dest.Icao}";
+        if (nm < MinRequestNm) return $"{dest.Icao} is only {nm:F0} nm away; jobs need at least {MinRequestNm:F0} nm";
+        if (nm > ac.RangeNm * 0.8) return $"{dest.Icao} is {nm:N0} nm away; jobs for this aircraft go up to {ac.RangeNm * 0.8:N0} nm";
+        if (dest.LongestRunwayFt is not { } ft) return $"{dest.Icao} has no known land runway";
+        if (ft < ac.MinRunwayFt) return $"The runway at {dest.Icao} is {ft:N0} ft; this aircraft needs {ac.MinRunwayFt:N0} ft";
+        if (!dest.Paved && !ac.UnpavedOk) return $"{dest.Icao} has no paved runway, and this aircraft needs one";
+        return null;
     }
 
     /// <summary>

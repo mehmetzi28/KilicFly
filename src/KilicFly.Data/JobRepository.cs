@@ -80,6 +80,39 @@ public sealed class JobRepository(Database db)
         var offers = JobGenerator.Generate(origin, Candidates(origin, ac.RangeNm * 0.8), ac, rank,
             (int)(target - have), rng ?? Random.Shared, DateTime.UtcNow, payMultiplier);
 
+        Insert(c, offers);
+        return offers.Count;
+    }
+
+    /// <summary>
+    /// Puts jobs to an airport the pilot asked for on the board, up to <see cref="JobGenerator.RequestedOffers"/> of them.
+    /// Problem says why there are none.
+    /// </summary>
+    public (int Added, string? Problem) Request(AirportRef origin, string destIcao, AircraftClass ac, int rank, Random? rng = null, double payMultiplier = 1)
+    {
+        using var c = db.Open();
+        var row = c.QueryFirstOrDefault<CandidateRow>(
+            """
+            SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, type AS Type, longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved
+            FROM airports WHERE ident = @destIcao COLLATE NOCASE
+            """, new { destIcao });
+        if (row is null) return (0, $"Unknown airport: {destIcao}");
+        var dest = row.ToAirport();
+        if (JobGenerator.DestinationProblem(origin, dest, ac) is { } why) return (0, why);
+
+        var have = c.ExecuteScalar<long>(
+            """
+            SELECT COUNT(*) FROM jobs WHERE dep_icao = @dep AND arr_icao = @arr AND status = 'available' AND expires_utc > datetime('now')
+              AND required_license = @lic AND payload_lbs <= @payload AND pax <= @seats
+            """, new { dep = origin.Icao, arr = dest.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats });
+        var offers = JobGenerator.GenerateTo(origin, dest, ac, rank, (int)Math.Max(0, JobGenerator.RequestedOffers - have),
+            rng ?? Random.Shared, DateTime.UtcNow, payMultiplier);
+        Insert(c, offers);
+        return (offers.Count, null);
+    }
+
+    private static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
+    {
         using var tx = c.BeginTransaction();
         foreach (var o in offers)
             c.Execute(
@@ -95,7 +128,6 @@ public sealed class JobRepository(Database db)
                     o.License, o.Reward, o.Xp, o.TimeLimitMin, expires = o.ExpiresUtc.ToString(SqlTime, CultureInfo.InvariantCulture),
                 }, tx);
         tx.Commit();
-        return offers.Count;
     }
 
     /// <summary>Airports within range that have runway data, as generator candidates.</summary>
@@ -115,7 +147,7 @@ public sealed class JobRepository(Database db)
               AND lat BETWEEN @minLat AND @maxLat AND lon BETWEEN @minLon AND @maxLon
             """,
             new { minLat = origin.Lat - dLat, maxLat = origin.Lat + dLat, minLon = origin.Lon - dLon, maxLon = origin.Lon + dLon })
-            .Select(r => new JobAirport(r.Icao, r.Name, r.Lat, r.Lon, r.Type, (int?)r.LongestRunwayFt, r.Paved != 0))
+            .Select(r => r.ToAirport())
             .ToList();
     }
 
@@ -141,8 +173,8 @@ public sealed class JobRepository(Database db)
         c.Execute("UPDATE jobs SET status = 'available', pilot_id = NULL, accepted_utc = NULL WHERE id = @jobId AND status = 'in_progress'", new { jobId });
     }
 
-    /// <summary>Contracts left 'in progress' by a closed app can no longer be flown.</summary>
-    public int FailAbandoned()
+    /// <summary>Fails contracts left 'in progress' by a closed app, except <paramref name="keep"/>, those of the flight that carries on.</summary>
+    public int FailAbandoned(IReadOnlyList<long>? keep = null)
     {
         using var c = db.Open();
         // Jobs that AI pilots are flying stay in progress.
@@ -150,7 +182,8 @@ public sealed class JobRepository(Database db)
             """
             UPDATE jobs SET status = 'failed' WHERE status = 'in_progress'
               AND id NOT IN (SELECT job_id FROM ai_flights WHERE status = 'flying' AND job_id IS NOT NULL)
-            """);
+              AND id NOT IN @keep
+            """, new { keep = keep ?? [] });
     }
 
     private sealed class CandidateRow
@@ -162,6 +195,8 @@ public sealed class JobRepository(Database db)
         public string Type { get; set; } = "";
         public long? LongestRunwayFt { get; set; }
         public long Paved { get; set; }
+
+        public JobAirport ToAirport() => new(Icao, Name, Lat, Lon, Type, (int?)LongestRunwayFt, Paved != 0);
     }
 }
 

@@ -61,6 +61,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _session.TelemetryReceived += t => Volatile.Write(ref _latestBox, new Box(t));
         _session.Message += m => _ui.InvokeAsync(() => AddLog(m));
         _session.PhaseChanged += c => _ui.InvokeAsync(() => AddLog($"{c.From} \u2192 {c.To}"));
+        _session.Resumed += due => _ui.InvokeAsync(() => { _activeDeadlineUtc = _activeJobIds.Count > 0 ? due : null; UpdateDeadline(); });
         _session.Finished += o => _ui.InvokeAsync(() => OnFinished(o));
 
         _uiTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => RefreshLive(), _ui);
@@ -127,7 +128,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(JumpCommand),
         nameof(CheatLicensesCommand), nameof(CheatRepairCommand), nameof(CheatReputationCommand), nameof(CheatNewBoardCommand), nameof(CheatJumpCommand))]
     private bool _flightActive;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private bool _ready;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand), nameof(RequestJobsCommand))] private bool _ready;
 
     [ObservableProperty] private string _phase = "No flight";
     [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
@@ -198,15 +199,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Events.Clear();
         _activeJobIds = [];
         _activeJobKinds = [];
+        var brief = _simBrief is { } sbp && sbp.Matches(dep.Icao, arr.Icao) && AutoLoad ? sbp : null;
+        var loadout = brief is null ? null
+            : new LoadoutRequest((int)brief.PayloadLbs, brief.Pax, PilotAllowanceLbs, AutoFuel && brief.RampFuelLbs > 0 ? brief.RampFuelLbs : null);
+        var context = new FlightContext([], [], $"FREE FLIGHT  {dep.Icao} \u2192 {arr.Icao}",
+            $"{nm:N0} nm \u00b7 XP only, no pay{(ac is null ? "" : $" \u00b7 {ac.Registration} {ac.Type.Name}")}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, xp, jobId: null, ac,
-            PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao), _mode);
+            PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao), _mode, context);
         ShowNewFlightOnMap(dep, arr);
         FlightActive = true;
-        ShowCurrentJob($"FREE FLIGHT  {dep.Icao} \u2192 {arr.Icao}",
-            $"{nm:N0} nm \u00b7 XP only, no pay{(ac is null ? "" : $" \u00b7 {ac.Registration} {ac.Type.Name}")}");
-        if (_simBrief is { } plan2 && plan2.Matches(dep.Icao, arr.Icao) && AutoLoad &&
-            _session.ApplyLoadout(new LoadoutRequest((int)plan2.PayloadLbs, plan2.Pax, PilotAllowanceLbs, AutoFuel && plan2.RampFuelLbs > 0 ? plan2.RampFuelLbs : null)))
-            AddLog($"Loading your SimBrief payload ({plan2.PayloadLbs:N0} lb){(AutoFuel ? $" and {plan2.RampFuelLbs:N0} lb of fuel" : "")}\u2026");
+        ShowCurrentJob(context.Title, context.Detail);
+        if (loadout is not null && _session.ApplyLoadout(loadout))
+            AddLog($"Loading your SimBrief payload ({brief!.PayloadLbs:N0} lb){(AutoFuel ? $" and {brief.RampFuelLbs:N0} lb of fuel" : "")}\u2026");
         AddLog($"Free flight, {nm:F0} nm, earns up to {xp} XP (no pay; take a job from the board to earn credits).");
         AddLog(ac is null
             ? "Personal flight: no aircraft costs, and none of your aircraft moves."
@@ -310,18 +314,23 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         PayloadLbs = payloadLbs.ToString();
         var (wxFactor, wxWhy) = Metars.PayFactor(_weather.CachedMetar(first.Dep), _weather.CachedMetar(first.Arr));
         var reward = (int)Math.Round(jobs.Sum(j => j.Reward) * wxFactor);
+        var loadText = pax > 0 ? $"{pax} pax ({payloadLbs:N0} lb)" : $"{payloadLbs:N0} lb";
+        var what = jobs.Count == 1 ? first.Description : string.Join(" + ", jobs.Select(j => j.Description));
+        var fromSimBrief = _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
+        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
+        var loadout = AutoLoad ? new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel) : null;
+        var context = new FlightContext(_activeJobIds, _activeJobKinds,
+            jobs.Count == 1
+                ? $"{first.KindText.ToUpperInvariant()}  {first.Dep} \u2192 {first.Arr} {first.ArrName}"
+                : $"{jobs.Count} JOBS  {first.Dep} \u2192 {first.Arr} {first.ArrName}",
+            $"{what} \u00b7 {loadText} \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, (int)jobs.Sum(j => j.Xp), first.Id, aircraft,
-            PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode);
+            PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode, context);
         ShowNewFlightOnMap(dep, arr!);
         FlightActive = true;
         foreach (var j in jobs) { Jobs.Remove(j); _picked.Remove(j.Id); }
         UpdatePicked();
-        var loadText = pax > 0 ? $"{pax} pax ({payloadLbs:N0} lb)" : $"{payloadLbs:N0} lb";
-        var what = jobs.Count == 1 ? first.Description : string.Join(" + ", jobs.Select(j => j.Description));
-        ShowCurrentJob(jobs.Count == 1
-                ? $"{first.KindText.ToUpperInvariant()}  {first.Dep} \u2192 {first.Arr} {first.ArrName}"
-                : $"{jobs.Count} JOBS  {first.Dep} \u2192 {first.Arr} {first.ArrName}",
-            $"{what} \u00b7 {loadText} \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}");
+        ShowCurrentJob(context.Title, context.Detail);
 
         foreach (var j in jobs)
             AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.LoadText}, pays up to {j.Reward:N0} cr.");
@@ -331,10 +340,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (LandingFees.Fee(_db.AirportType(first.Arr), aircraft.Type) is var fee and > 0)
             AddLog($"Landing fee at {first.Arr}: about {fee * _mode.CostFactor:N0} cr.");
         AddLog($"Fly it in {aircraft.Registration}, a {aircraft.Type.Name}{(aircraft.Rented ? $" rented at {Math.Round(aircraft.Type.RentPerHour * _mode.CostFactor):N0} cr per hour" : "")}. Fuel is charged at the end.");
-        var fromSimBrief = _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
-        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
         if (fromSimBrief && AutoFuel) AddLog($"Using your SimBrief block fuel: {fuel:N0} lb.");
-        if (AutoLoad && _session.ApplyLoadout(new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel)))
+        if (loadout is not null && _session.ApplyLoadout(loadout))
             AddLog($"Loading {loadText}{(fuel is { } f ? $" and {f:N0} lb of fuel" : "")} into the aircraft\u2026");
         else
             AddLog($"Load {loadText} in the sim's payload menu. KilicFly expects about {payloadLbs + PilotAllowanceLbs:N0} lb including you.");
@@ -369,7 +376,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         Jobs.Clear();
-        foreach (var j in _jobs.Board(origin.Icao))
+        foreach (var j in _jobs.Board(origin.Icao).OrderByDescending(j => j.Arr.Equals(_wanted, StringComparison.OrdinalIgnoreCase)))
         {
             j.DeadlineFactor = _mode.DeadlineFactor;
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
@@ -386,6 +393,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : $"Jobs from {origin.Icao} ({standing}) for {here.Registration} {here.Name}: up to {ac.MaxPayloadLbs:N0} lb, {ac.Seats} seats, {ac.RangeNm:N0} nm";
         FlyJobCommand.NotifyCanExecuteChanged();
     }
+
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RequestJobsCommand))] private string _wantedAirport = "";
+
+    private bool CanRequestJobs() => Ready && WantedAirport.Trim().Length >= 3;
+
+    /// <summary>Puts jobs to an airport you name on the board, for the aircraft you have here.</summary>
+    [RelayCommand(CanExecute = nameof(CanRequestJobs))]
+    private void RequestJobs()
+    {
+        var icao = WantedAirport.Trim().ToUpperInvariant();
+        if (_db.FindAirport(CurrentAirport) is not { } origin) return;
+        var here = _activeAircraft is { } a && a.LocationIcao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase) ? a : null;
+        var ac = here?.ToType().AsClass() ?? AircraftClasses.Best(_db.Licenses(_pilotId));
+        var rank = Ranks.For(_db.GetPilot(_pilotId)?.Xp ?? 0).Number;
+        var (added, problem) = _jobs.Request(origin, icao, ac, rank,
+            payMultiplier: Reputation.PayMultiplier(_reputation.Get(_pilotId, origin.Icao)) * _mode.PayFactor);
+        WantedStatus = problem is not null ? $"{problem}."
+            : added > 0 ? $"{added} new job(s) to {icao}, at the top of the board."
+            : $"The jobs to {icao} are at the top of the board.";
+        _wanted = problem is null ? icao : "";
+        RefreshBoard();
+    }
+
+    private string _wanted = ""; // jobs to this airport are listed first
+    [ObservableProperty] private string _wantedStatus = "";
 
     // ---------- company ----------
 
@@ -1126,9 +1158,63 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanAbort))]
     private void AbortFlight()
     {
+        if (_session.Interrupted)
+        {
+            if (!Confirm("Give up this interrupted flight? There is no pay and there are no costs or penalties. Its jobs go back on the board until they expire.")) return;
+            _session.DropFlight();
+            if (_session.FlightActive) return; // it carried on while the question was open
+            foreach (var id in _activeJobIds) _jobs.Unaccept(id);
+            _activeJobIds = [];
+            _activeJobKinds = [];
+            _activeDeadlineUtc = null;
+            FlightActive = false;
+            FlightInterrupted = false;
+            HasCurrentJob = false;
+            Phase = "No flight";
+            WaitingFor = "Enter a departure and arrival, then start a flight.";
+            AddLog("Interrupted flight given up: no pay, no costs.");
+            RefreshPilot();
+            RefreshBoard();
+            return;
+        }
         if (MessageBox.Show("Cancel this flight? It will be logged as aborted with no pay.", "KilicFly",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             _session.AbortFlight();
+    }
+
+    [ObservableProperty] private bool _flightInterrupted;
+
+    [RelayCommand]
+    private void StartOver()
+    {
+        if (_session.StartOver() is not { } start)
+        {
+            AddLog($"To start over, load your aircraft at {Departure} in the sim first.");
+            return;
+        }
+        FlightInterrupted = false;
+        _activeDeadlineUtc = _activeJobIds.Count > 0 ? start.DeadlineUtc : null;
+        UpdateDeadline();
+        AddLog("Flight started over: set the parking brake to begin boarding.");
+        if (start.Loadout is { } load && _session.ApplyLoadout(load)) AddLog("Loading the aircraft again\u2026");
+    }
+
+    /// <summary>Picks up the flight that was in progress when KilicFly closed. It carries on once the sim shows the aircraft.</summary>
+    private void RestoreFlight(FlightSave save)
+    {
+        _activeJobIds = [.. save.Context.JobIds];
+        _activeJobKinds = [.. save.Context.JobKinds];
+        _activeDeadlineUtc = _activeJobIds.Count > 0 ? save.Plan.DeadlineUtc : null;
+        _session.Restore(save, _mode);
+        Departure = save.Plan.Departure.Icao;
+        Arrival = save.Plan.Arrival.Icao;
+        ShowNewFlightOnMap(save.Plan.Departure, save.Plan.Arrival);
+        FlightActive = true;
+        FlightInterrupted = true;
+        ShowCurrentJob(save.Context.Title, save.Context.Detail);
+        Phase = save.Tracker.Phase.ToString();
+        WaitingFor = _session.WaitingFor ?? "";
+        AddLog($"Your flight {save.Plan.Departure.Icao} \u2192 {save.Plan.Arrival.Icao} was interrupted and is saved. It carries on when MSFS is connected.");
     }
 
     [RelayCommand]
@@ -1160,9 +1246,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             SetupText = $"Imported {n:N0} navaids for flight plans.";
         }
 
-        _logbook.CloseAbandoned();
-        _jobs.FailAbandoned();
-        if (_db.FirstPilotId() is { } existing) _pilotId = existing;
+        FlightSave? save = null;
+        var existing = _db.FirstPilotId();
+        if (existing is { } known) save = _logbook.LoadSave(known);
+        _logbook.CloseAbandoned(save?.FlightId);
+        _jobs.FailAbandoned(save?.Context.JobIds);
+        if (existing is { } id) _pilotId = id;
         else
         {
             // Let the main window open first, so the form appears on top of it.
@@ -1180,6 +1269,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_db.FindAirport(CurrentAirport) is { } home) MapView.CentreOn(new MapPoint(home.Lat, home.Lon), 300);
         Ready = true;
         RefreshBoard();
+        if (save is not null) RestoreFlight(save);
         _session.Start();
         CompanyTick();
         _companyTimer.Start();
@@ -1225,6 +1315,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void RefreshLive()
     {
+        FlightInterrupted = FlightActive && _session.Interrupted;
+        if (FlightInterrupted)
+        {
+            Phase = "On hold";
+            WaitingFor = _session.WaitingFor ?? "";
+            UpdateDeadline();
+        }
         var box = Volatile.Read(ref _latestBox);
         if (box is null) return;
         var t = box.Value;
@@ -1242,7 +1339,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ParkingBrake = t.ParkingBrake;
         EnginesRunning = t.AnyEngineRunning;
 
-        if (_session.FlightActive)
+        if (_session.FlightActive && !FlightInterrupted)
         {
             Phase = _session.Phase?.ToString() ?? "";
             WaitingFor = _session.WaitingFor ?? "";
@@ -1262,6 +1359,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void UpdateDeadline()
     {
         if (_activeDeadlineUtc is not { } due) { CurrentJobDeadline = ""; return; }
+        if (_session.Interrupted) { CurrentJobDeadline = "The time limit is paused"; return; }
         var left = due - DateTime.UtcNow;
         CurrentJobDeadline = left > TimeSpan.Zero
             ? $"Time left {(int)left.TotalHours}:{left.Minutes:00} \u00b7 park by {due.ToLocalTime():HH:mm}"

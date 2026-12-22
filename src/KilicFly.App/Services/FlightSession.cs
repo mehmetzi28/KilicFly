@@ -4,9 +4,6 @@ using KilicFly.Sim;
 
 namespace KilicFly.App.Services;
 
-/// <summary>The aircraft a flight is flown in, as far as the economy is concerned.</summary>
-public sealed record FlightAircraft(long Id, string Registration, AircraftType Type, bool Rented);
-
 public sealed record FlightOutcome(FlightReport Report, ScoreResult Score, FlightPhase Phase,
     FlightAircraft? Aircraft, IReadOnlyList<Charge> Charges, double ConditionLoss, FailurePlan? Failure)
 {
@@ -36,14 +33,37 @@ public sealed class FlightSession : IDisposable
     private double _fuelPriceFactor = 1;
     private GameMode _mode = GameModes.Normal;
     private bool _finished;
+    private DateTime _startedUtc;
+    private FlightContext _context = new([], [], "", "", null);
+    private DateTime _nextSaveUtc;
+    private Telemetry? _latest;
+    private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(10);
 
     public FlightSession(Database db)
     {
         _db = db;
         _logbook = new FlightLogRepository(db);
 
-        _sim.Connected += name => ConnectionChanged?.Invoke(true, name);
-        _sim.Disconnected += () => ConnectionChanged?.Invoke(false, "");
+        _sim.Connected += name =>
+        {
+            lock (_gate)
+                if (_tracker is { Interrupted: true } tr && !_finished) tr.SimRestarted = SimStartedAfter(tr.StoppedUtc);
+            ConnectionChanged?.Invoke(true, name);
+        };
+        _sim.Disconnected += () =>
+        {
+            lock (_gate)
+            {
+                _latest = null;
+                if (_tracker is { } tr && !_finished)
+                {
+                    tr.Interrupt(DateTime.UtcNow);
+                    SaveFlight();
+                    Message?.Invoke("The connection to MSFS was lost. Your flight is saved: start MSFS again to carry on.");
+                }
+            }
+            ConnectionChanged?.Invoke(false, "");
+        };
         _sim.Log += m => Message?.Invoke($"[sim] {m}");
         _sim.Crashed += () => { lock (_gate) _tracker?.OnCrash(DateTime.UtcNow); };
         _sim.TelemetryReceived += OnTelemetry;
@@ -58,6 +78,11 @@ public sealed class FlightSession : IDisposable
     public event Action<string>? Message;
     public event Action<PhaseChange>? PhaseChanged;
     public event Action<FlightOutcome>? Finished;
+    /// <summary>An interrupted flight carries on; arg: its deadline, moved by the time it stood still.</summary>
+    public event Action<DateTime?>? Resumed;
+
+    /// <summary>True while a flight waits for the aircraft to be back where it was.</summary>
+    public bool Interrupted { get { lock (_gate) return !_finished && _tracker is { Interrupted: true }; } }
 
     public bool FlightActive { get { lock (_gate) return _tracker is not null && !_finished; } }
 
@@ -74,7 +99,7 @@ public sealed class FlightSession : IDisposable
     public bool LoadFlightPlan(string path) => _sim.LoadFlightPlan(path);
 
     public void BeginFlight(long pilotId, FlightPlan plan, int reward, int xpReward, long? jobId = null, FlightAircraft? aircraft = null,
-        FailurePlan? failure = null, double fuelPriceFactor = 1, GameMode? mode = null)
+        FailurePlan? failure = null, double fuelPriceFactor = 1, GameMode? mode = null, FlightContext? context = null)
     {
         lock (_gate)
         {
@@ -88,24 +113,123 @@ public sealed class FlightSession : IDisposable
             _reward = reward;
             _xpReward = xpReward;
             _finished = false;
+            _startedUtc = DateTime.UtcNow;
+            _context = context ?? new([], [], "", "", null);
             _flightId = _logbook.Start(pilotId, jobId, aircraft?.Id, plan, simVersion: "unknown");
-
-            var tracker = new FlightTracker(plan);
-            var flightId = _flightId;
-            tracker.PhaseChanged += c =>
-            {
-                _logbook.AddEvent(flightId, new FlightEvent(c.TimeUtc, "phase", $"{c.From} -> {c.To}"));
-                PhaseChanged?.Invoke(c);
-            };
-            tracker.EventLogged += e =>
-            {
-                _logbook.AddEvent(flightId, e);
-                Message?.Invoke(e.Detail);
-            };
-            tracker.TrackPoint += t => _logbook.AddTrackPoint(flightId, t);
-            _tracker = tracker;
+            Track(new FlightTracker(plan));
+            SaveFlight();
         }
         Message?.Invoke($"Flight {plan.Departure.Icao} \u2192 {plan.Arrival.Icao} started. Park at {plan.Departure.Icao} with the parking brake set.");
+    }
+
+    /// <summary>Puts the flight that was in progress when KilicFly closed back on hold, until the sim shows the aircraft again.</summary>
+    public void Restore(FlightSave save, GameMode mode)
+    {
+        lock (_gate)
+        {
+            _mode = mode;
+            _aircraft = save.Aircraft;
+            _failure = save.Failure;
+            _failureActive = save.FailureActive;
+            _fuelPriceFactor = save.FuelPriceFactor;
+            _plan = save.Plan;
+            _pilotId = save.PilotId;
+            _reward = save.Reward;
+            _xpReward = save.Xp;
+            _finished = false;
+            _startedUtc = save.StartedUtc;
+            _context = save.Context;
+            _flightId = save.FlightId;
+            Track(FlightTracker.Restore(save.Plan, save.Tracker));
+        }
+    }
+
+    /// <summary>Begins the interrupted flight again from the gate, with a full time limit. Null when the aircraft isn't at the departure.</summary>
+    public LoadoutStart? StartOver()
+    {
+        lock (_gate)
+        {
+            if (_finished || _plan is not { } plan || _tracker is not { } old || _latest is not { } t || !old.CanStartOver(t)) return null;
+            if (_failureActive && _failure is { } f && !old.SimRestarted) _sim.ToggleFailure(f.Kind); // still broken in the sim: repair it
+            _failureActive = false;
+            var now = DateTime.UtcNow;
+            _plan = plan = plan with { DeadlineUtc = plan.DeadlineUtc + (now - _startedUtc) };
+            _startedUtc = now;
+            _logbook.ClearTrack(_flightId);
+            _logbook.AddEvent(_flightId, new FlightEvent(now, "restarted", "Flight started over"));
+            Track(new FlightTracker(plan));
+            SaveFlight();
+            return new LoadoutStart(_context.Loadout, plan.DeadlineUtc);
+        }
+    }
+
+    public sealed record LoadoutStart(LoadoutRequest? Loadout, DateTime? DeadlineUtc);
+
+    /// <summary>Gives up an interrupted flight without pay or costs.</summary>
+    public void DropFlight()
+    {
+        lock (_gate)
+        {
+            if (_tracker is not { Interrupted: true } tr || _finished) return;
+            if (_failureActive && _failure is { } f && !tr.SimRestarted) _sim.ToggleFailure(f.Kind);
+            _finished = true;
+            _logbook.Drop(_flightId);
+        }
+    }
+
+    // Called with _gate held.
+    private void Track(FlightTracker tracker)
+    {
+        var flightId = _flightId;
+        tracker.PhaseChanged += c =>
+        {
+            _logbook.AddEvent(flightId, new FlightEvent(c.TimeUtc, "phase", $"{c.From} -> {c.To}"));
+            PhaseChanged?.Invoke(c);
+        };
+        tracker.EventLogged += e =>
+        {
+            _logbook.AddEvent(flightId, e);
+            Message?.Invoke(e.Detail);
+        };
+        tracker.TrackPoint += t => _logbook.AddTrackPoint(flightId, t);
+        tracker.Resumed += lost =>
+        {
+            // A fresh sim session has no failure switched on: let it strike again.
+            if (_resumedAfterSimRestart) _failureActive = false;
+            _plan = _plan! with { DeadlineUtc = _plan.DeadlineUtc + lost };
+            _startedUtc += lost;
+            Resumed?.Invoke(_plan.DeadlineUtc);
+        };
+        _tracker = tracker;
+    }
+
+    private bool _resumedAfterSimRestart;
+
+    // Called with _gate held. A failed save must never disturb the flight itself.
+    private void SaveFlight()
+    {
+        if (_finished || _tracker is not { } tr || _plan is not { } plan) return;
+        var now = DateTime.UtcNow;
+        _nextSaveUtc = now + SaveEvery;
+        try
+        {
+            _logbook.Save(new FlightSave(_flightId, _pilotId, _startedUtc, plan, tr.Save(now), _reward, _xpReward,
+                _aircraft, _failure, _failureActive, _fuelPriceFactor, _context), now);
+        }
+        catch (Exception ex) { App.Log("Saving the flight", ex); }
+    }
+
+    /// <summary>Whether MSFS on this PC was started after a moment. False when that can't be told.</summary>
+    private static bool SimStartedAfter(DateTime utc)
+    {
+        foreach (var name in new[] { "FlightSimulator2024", "FlightSimulator" })
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(name))
+                using (p)
+                {
+                    try { return p.StartTime.ToUniversalTime() > utc; }
+                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                }
+        return false;
     }
 
     public void AbortFlight()
@@ -124,9 +248,13 @@ public sealed class FlightSession : IDisposable
         {
             lock (_gate)
             {
+                _latest = t;
                 if (_tracker is { } tr && !_finished)
                 {
+                    var before = tr.Phase;
+                    _resumedAfterSimRestart = tr.SimRestarted;
                     tr.Update(t);
+                    if (!tr.Phase.IsFinal() && !tr.Interrupted && (tr.Phase != before || DateTime.UtcNow >= _nextSaveUtc)) SaveFlight();
                     MaybeTriggerFailure(tr, t);
                     if (tr.Phase.IsFinal()) Complete(tr, t);
                 }
@@ -150,7 +278,7 @@ public sealed class FlightSession : IDisposable
     // Called with _gate held.
     private void MaybeTriggerFailure(FlightTracker tr, Telemetry t)
     {
-        if (_failure is not { } f || _failureActive || !tr.Phase.IsAirborne() || tr.Report.TakeoffUtc is not { } off) return;
+        if (_failure is not { } f || _failureActive || tr.Interrupted || !tr.Phase.IsAirborne() || tr.Report.TakeoffUtc is not { } off) return;
         if ((t.TimeUtc - off).TotalMinutes < f.AfterAirMinutes) return;
         _failureActive = true;
         _sim.ToggleFailure(f.Kind);
@@ -192,6 +320,7 @@ public sealed class FlightSession : IDisposable
 
     public void Dispose()
     {
+        lock (_gate) SaveFlight();
         _cts.Cancel();
         _cts.Dispose();
     }

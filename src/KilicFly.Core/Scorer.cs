@@ -39,7 +39,8 @@ public static class Scorer
 
         var vs = r.LandingVsFpm ?? 0;
         var rated = vs * rules.LandingFactor;
-        Add($"Landing {vs:F0} fpm ({Classify(rated)})", Classify(rated) switch
+        // No figure means the landing happened while KilicFly was closed: neither a bonus nor a penalty.
+        if (r.LandingVsFpm is not null) Add($"Landing {vs:F0} fpm ({Classify(rated)})", Classify(rated) switch
         {
             LandingRating.Butter => +5,
             LandingRating.Smooth => 0,
@@ -80,6 +81,8 @@ public static class Scorer
         var warnings = new List<string>();
         if (r.FuelNotTracked)
             warnings.Add("No fuel was burned. Turn fuel consumption on in the sim's assistance settings, or fuel costs and range checks won't work.");
+        if (r.LandingVsFpm is null && r.LandingUtc is not null)
+            warnings.Add("KilicFly was closed when you landed, so the landing is not rated.");
         if (r.LandingVsFpm is not null && r.SimTouchdownFpm is null)
             warnings.Add("The sim did not report its own touchdown rate, so only KilicFly's figure is shown.");
 
