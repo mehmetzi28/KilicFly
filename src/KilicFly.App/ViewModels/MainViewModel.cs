@@ -111,7 +111,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _failuresAllowed = true;
     [ObservableProperty] private string _careerSummary = "";
     [ObservableProperty] private string _dailyBonusText = "";
-    [ObservableProperty] private string _passportTitle = "AIRPORT PASSPORT";
+    [ObservableProperty] private string _passportTitle = "Airport passport";
     public ObservableCollection<GoalRow> DailyGoalList { get; } = [];
     public ObservableCollection<AchievementView> AchievementList { get; } = [];
     public ObservableCollection<PassportRow> PassportList { get; } = [];
@@ -121,17 +121,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _autoLoad = true;
     [ObservableProperty] private bool _autoFuel = true;
     [ObservableProperty] private string _fuelText = "";
+    [ObservableProperty] private string _fuelTip = "";
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand))] private string _departure = "";
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(SendPlanCommand), nameof(WeatherCommand))] private string _arrival = "";
     [ObservableProperty] private string _payloadLbs = "";
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(JumpCommand),
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(AbortFlightCommand), nameof(FlySelectedCommand), nameof(JumpCommand),
         nameof(CheatLicensesCommand), nameof(CheatRepairCommand), nameof(CheatReputationCommand), nameof(CheatNewBoardCommand), nameof(CheatJumpCommand))]
     private bool _flightActive;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlyJobCommand), nameof(FlyPickedCommand), nameof(PlanJobCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand), nameof(RequestJobsCommand))] private bool _ready;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(StartFlightCommand), nameof(FlySelectedCommand), nameof(PlanSelectedCommand), nameof(WeatherSelectedCommand), nameof(SimBriefSelectedCommand), nameof(SendPlanCommand), nameof(JumpCommand), nameof(WeatherCommand), nameof(RequestJobsCommand))] private bool _ready;
 
     [ObservableProperty] private string _phase = "No flight";
-    [ObservableProperty] private string _waitingFor = "Enter a departure and arrival, then start a flight.";
+    [ObservableProperty] private string _waitingFor = "";
     [ObservableProperty] private string _aircraft = "";
     [ObservableProperty] private string _altitude = "\u2013";
     [ObservableProperty] private string _agl = "\u2013";
@@ -202,7 +203,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var brief = _simBrief is { } sbp && sbp.Matches(dep.Icao, arr.Icao) && AutoLoad ? sbp : null;
         var loadout = brief is null ? null
             : new LoadoutRequest((int)brief.PayloadLbs, brief.Pax, PilotAllowanceLbs, AutoFuel && brief.RampFuelLbs > 0 ? brief.RampFuelLbs : null);
-        var context = new FlightContext([], [], $"FREE FLIGHT  {dep.Icao} \u2192 {arr.Icao}",
+        var context = new FlightContext([], [], $"Free flight, {dep.Icao} \u2192 {arr.Icao}",
             $"{nm:N0} nm \u00b7 XP only, no pay{(ac is null ? "" : $" \u00b7 {ac.Registration} {ac.Type.Name}")}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, xp, jobId: null, ac,
             PlanFailure(ac is not null ? _activeAircraft : null, nm), FuelFactor(dep.Icao), _mode, context);
@@ -217,58 +218,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             : $"Ferry in {ac.Registration} {ac.Type.Name}: fuel{(ac.Rented ? ", rent" : "")} and wear apply.");
     }
 
-    private bool CanFlyJob(JobRow? job) => job is not null && job.CanFly && Ready && !FlightActive;
-
-    /// <summary>Fly button on a row: that job alone, or every picked job when the row is one of them.</summary>
-    [RelayCommand(CanExecute = nameof(CanFlyJob))]
-    private void FlyJob(JobRow? job)
-    {
-        if (job is null) return;
-        FlyJobs(job.Picked ? Jobs.Where(j => j.Picked).ToList() : [job]);
-    }
-
-    private bool CanFlyPicked() => Ready && !FlightActive && PickedCount > 0;
-
-    [RelayCommand(CanExecute = nameof(CanFlyPicked))]
-    private void FlyPicked() => FlyJobs(Jobs.Where(j => j.Picked).ToList());
-
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(FlyPickedCommand))] private int _pickedCount;
-    [ObservableProperty] private string _pickedText = "";
-    private readonly HashSet<long> _picked = [];
-
-    /// <summary>Adds a job to (or takes it off) the jobs flown together.</summary>
-    [RelayCommand]
-    private void PickJob(JobRow? job)
-    {
-        if (job is null) return;
-        if (job.Picked) { job.Picked = false; _picked.Remove(job.Id); UpdatePicked(); return; }
-        if (_activeAircraft is null || !job.CanFly) { AddLog(job.Problem.Length > 0 ? job.Problem : "Rent or buy an aircraft first."); return; }
-        var picked = Jobs.Where(j => j.Picked).Select(j => j.ToBundleItem()).ToList();
-        if (JobBundles.Problem(picked, job.ToBundleItem(), _activeAircraft.ToType()) is { } why) { AddLog($"Can't add the job to {job.Arr}: {why}."); return; }
-        job.Picked = true;
-        _picked.Add(job.Id);
-        UpdatePicked();
-    }
-
-    [RelayCommand]
-    private void ClearPicked()
-    {
-        foreach (var j in Jobs) j.Picked = false;
-        _picked.Clear();
-        UpdatePicked();
-    }
-
-    private void UpdatePicked()
-    {
-        var picked = Jobs.Where(j => j.Picked).ToList();
-        PickedCount = picked.Count;
-        if (picked.Count == 0) { PickedText = "Tip: press + Add on jobs to the same destination to carry them on one flight."; return; }
-        var t = _activeAircraft?.ToType();
-        var lbs = picked.Sum(j => j.PayloadLbs);
-        var pax = picked.Sum(j => j.Pax);
-        PickedText = $"{picked.Count} job(s) to {picked[0].Arr}: {lbs:N0}{(t is null ? "" : $" of {t.MaxPayloadLbs:N0}")} lb" +
-                     $"{(pax > 0 ? $", {pax}{(t is null ? "" : $" of {t.Seats}")} seats" : "")}, pays up to {picked.Sum(j => j.Reward):N0} cr";
-    }
+    private readonly HashSet<long> _picked = []; // jobs added to fly together, by id
 
     private void FlyJobs(IReadOnlyList<JobRow> jobs)
     {
@@ -321,15 +271,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var loadout = AutoLoad ? new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel) : null;
         var context = new FlightContext(_activeJobIds, _activeJobKinds,
             jobs.Count == 1
-                ? $"{first.KindText.ToUpperInvariant()}  {first.Dep} \u2192 {first.Arr} {first.ArrName}"
-                : $"{jobs.Count} JOBS  {first.Dep} \u2192 {first.Arr} {first.ArrName}",
+                ? $"{first.KindText}, {first.Dep} \u2192 {first.Arr} {first.ArrName}"
+                : $"{jobs.Count} jobs, {first.Dep} \u2192 {first.Arr} {first.ArrName}",
             $"{what} \u00b7 {loadText} \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, (int)jobs.Sum(j => j.Xp), first.Id, aircraft,
             PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode, context);
         ShowNewFlightOnMap(dep, arr!);
         FlightActive = true;
         foreach (var j in jobs) { Jobs.Remove(j); _picked.Remove(j.Id); }
-        UpdatePicked();
+        ArrangeBoard();
         ShowCurrentJob(context.Title, context.Detail);
 
         foreach (var j in jobs)
@@ -362,10 +312,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var ac = here?.ToType().AsClass() ?? AircraftClasses.Best(_db.Licenses(_pilotId));
         var rep = _reputation.Get(_pilotId, origin.Icao);
         _jobs.EnsureBoard(origin, ac, rank, Reputation.BoardSize(rep), payMultiplier: Reputation.PayMultiplier(rep) * _mode.PayFactor);
-        var standing = $"Standing {rep:F0} ({Reputation.Label(rep)})";
+        var standing = $"Your standing is {rep:F0} ({Reputation.Label(rep)})";
         var fuelFactor = FuelFactor(origin.Icao);
         var shown = fuelFactor * _mode.CostFactor;
-        FuelText = $"Fuel at {origin.Icao} today: avgas {HangarRules.AvgasPerLb * shown:F2}, Jet A {HangarRules.JetAPerLb * shown:F2} cr/lb ({fuelFactor - 1:+0%;-0%;0%} vs usual{(_mode.CostFactor < 1 ? $", {_mode.Name} price" : "")})";
+        var jet = (here ?? _activeAircraft)?.FuelType.StartsWith("JET", StringComparison.OrdinalIgnoreCase) ?? false;
+        FuelText = $"{(jet ? "Jet A" : "Avgas")} is {(jet ? HangarRules.JetAPerLb : HangarRules.AvgasPerLb) * shown:F2} cr/lb here today. {standing}.";
+        FuelTip = $"Avgas {HangarRules.AvgasPerLb * shown:F2}, Jet A {HangarRules.JetAPerLb * shown:F2} cr/lb at {origin.Icao} ({fuelFactor - 1:+0%;-0%;0%} vs usual{(_mode.CostFactor < 1 ? $", {_mode.Name} price" : "")})";
 
         string? common = _activeAircraft switch
         {
@@ -376,7 +328,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         Jobs.Clear();
-        foreach (var j in _jobs.Board(origin.Icao).OrderByDescending(j => j.Arr.Equals(_wanted, StringComparison.OrdinalIgnoreCase)))
+        foreach (var j in _jobs.Board(origin.Icao))
         {
             j.DeadlineFactor = _mode.DeadlineFactor;
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
@@ -384,14 +336,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Jobs.Add(j);
         }
         _picked.IntersectWith(Jobs.Where(j => j.Picked).Select(j => j.Id)); // taken by an AI pilot, expired, or another aircraft
-        UpdatePicked();
+        MapOrigin = new MapSpot(origin.Icao, origin.Lat, origin.Lon);
+        _originName = JobBoardView.ShortAirportName(_db.FindAirportName(origin.Icao) is { Length: > 0 } name ? name : origin.Icao);
+        ArrangeBoard();
         _ = LoadBoardWeatherAsync(origin.Icao);
         MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
             Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
-        BoardTitle = here is null
-            ? $"Jobs from {origin.Icao}. {standing}. {common}."
-            : $"Jobs from {origin.Icao} ({standing}) for {here.Registration} {here.Name}: up to {ac.MaxPayloadLbs:N0} lb, {ac.Seats} seats, {ac.RangeNm:N0} nm";
-        FlyJobCommand.NotifyCanExecuteChanged();
+        BoardTitle = here is null ? $"{common}."
+            : $"For your {here.Name} {here.Registration}: up to {(ac.Seats > 0 ? JobBoardView.Passengers(ac.Seats) + ", " : "")}{ac.MaxPayloadLbs:N0} lb.";
     }
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RequestJobsCommand))] private string _wantedAirport = "";
@@ -536,7 +488,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void RenamePilot()
     {
-        if (Views.Dialogs.AskText("Pilot name", "PILOT NAME", PilotName) is not { } name || name == PilotName) return;
+        if (Views.Dialogs.AskText("Pilot name", "Pilot name", PilotName) is not { } name || name == PilotName) return;
         _db.RenamePilot(_pilotId, name);
         RefreshPilot();
         AddLog($"Pilot renamed to {name}.");
@@ -689,12 +641,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             var arr = _weather.CachedMetar(j.Arr);
             var (factor, _) = Metars.PayFactor(dep, arr);
-            j.WeatherFactor = factor;
-            j.WeatherText = arr is null ? "\u2013" : $"{arr.Category}{(factor > 1 ? $" +{factor - 1:P0}" : "")}";
+            j.SetWeather(arr, factor);
         }
-        if (!Jobs.SequenceEqual(jobs)) return; // the board changed meanwhile
-        Jobs.Clear();
-        foreach (var j in jobs) Jobs.Add(j);
+        ShowSelection();
     }
 
     private IEnumerable<string> WeatherWarnings(string depIcao, string arrIcao, AircraftType? type)
@@ -747,9 +696,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         Views.Dialogs.ShowText($"Weather briefing {dep} \u2192 {arr}", Briefing(dep, arr));
     }
-
-    [RelayCommand]
-    private Task JobWeather(JobRow? job) => job is null ? Task.CompletedTask : ShowBriefingAsync(job.Dep, job.Arr);
 
     [RelayCommand(CanExecute = nameof(CanSendPlan))]
     private Task Weather() => ShowBriefingAsync(Departure, Arrival);
@@ -860,11 +806,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    [RelayCommand]
-    private void OpenSimBrief(JobRow? job)
+    private void OpenSimBrief(IReadOnlyList<JobRow> jobs)
     {
-        if (job is null) return;
-        var url = SimBrief.DispatchUrl(job.Dep, job.Arr, _activeAircraft?.ToType().IcaoType, (int)job.Pax, job.Pax > 0 ? 0 : job.PayloadLbs);
+        if (jobs.Count == 0) return;
+        var job = jobs[0];
+        var pax = (int)jobs.Sum(j => j.Pax);
+        var url = SimBrief.DispatchUrl(job.Dep, job.Arr, _activeAircraft?.ToType().IcaoType, pax, jobs.Where(j => j.Pax == 0).Sum(j => j.PayloadLbs));
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) { AddLog($"Couldn't open the browser: {ex.Message}"); return; }
         AddLog($"SimBrief opened for {job.Dep} \u2192 {job.Arr}. Generate the plan there, then press Import plan here.");
@@ -893,7 +840,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         PassportList.Clear();
         foreach (var p in _career.Passport(_pilotId)) PassportList.Add(p);
-        PassportTitle = $"AIRPORT PASSPORT \u00b7 {stats.Airports} airports in {stats.Countries} countr{(stats.Countries == 1 ? "y" : "ies")}";
+        PassportTitle = $"Airport passport: {stats.Airports} airports in {stats.Countries} countr{(stats.Countries == 1 ? "y" : "ies")}";
         CareerSummary = $"{stats.Flights} flights, {stats.JobsDelivered} jobs delivered, {stats.Hours:N1} h, {stats.TotalNm:N0} nm. " +
                         $"{unlocked.Count} of {Achievements.All.Count} achievements, {stats.ButterLandings} butter landings.";
     }
@@ -948,11 +895,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static double FuelFactor(string icao) => MarketEvents.FuelPriceFactor(icao, DateOnly.FromDateTime(DateTime.UtcNow));
 
     // ---------- flight plans ----------
-
-    private bool CanPlanJob(JobRow? job) => job is not null && Ready;
-
-    [RelayCommand(CanExecute = nameof(CanPlanJob))]
-    private Task PlanJob(JobRow? job) => job is null ? Task.CompletedTask : SendPlanAsync(job.Dep, job.Arr);
 
     private bool CanSendPlan() => Ready && Departure.Trim().Length >= 3 && Arrival.Trim().Length >= 3;
 
@@ -1048,15 +990,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ---------- hangar ----------
 
     private bool CanUseHangar(object? _) => Ready && !FlightActive;
+    private bool CanRent(object? row) => CanUseHangar(row) && row is CatalogRow { CanRent: true };
+    private bool CanBuy(object? row) => CanUseHangar(row) && row is CatalogRow { CanBuy: true };
+    private bool CanRepair(object? row) => CanUseHangar(row) && row is FleetRow { CanRepair: true };
 
-    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    [RelayCommand(CanExecute = nameof(CanRent))]
     private void RentAircraft(object? row)
     {
         if (row is not CatalogRow t) return;
         HangarResult(_hangar.Rent(_pilotId, t.Id), $"Rented a {t.Name} at {CurrentAirport}, {t.EffectiveRent:N0} cr per block hour plus fuel.");
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    [RelayCommand(CanExecute = nameof(CanBuy))]
     private void BuyAircraft(object? row)
     {
         if (row is not CatalogRow t) return;
@@ -1073,7 +1018,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         HangarResult(null, $"Now flying {a.Registration} {a.Name}.");
     }
 
-    [RelayCommand(CanExecute = nameof(CanUseHangar))]
+    [RelayCommand(CanExecute = nameof(CanRepair))]
     private void RepairAircraft(object? row)
     {
         if (row is not FleetRow a) return;
@@ -1095,7 +1040,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             a.IsRented ? $"Returned {a.Registration}." : $"Sold {a.Registration} for {a.SaleValue:N0} cr.");
     }
 
-    private bool CanTrain(object? row) => CanUseHangar(row) && row is LicenseRow { Held: false };
+    private bool CanTrain(object? row) => CanUseHangar(row) && row is LicenseRow { Held: false, MissingText: "" };
 
     [RelayCommand(CanExecute = nameof(CanTrain))]
     private void TrainLicense(object? row)
@@ -1122,26 +1067,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MessageBox.Show(question, "KilicFly", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
 
     private static FlightAircraft ToFlightAircraft(FleetRow a) => new(a.AircraftId, a.Registration, a.ToType(), a.IsRented);
-
-    private void RefreshHangar()
-    {
-        Fleet.Clear();
-        foreach (var a in _hangar.Fleet(_pilotId)) { a.CostFactor = _mode.CostFactor; Fleet.Add(a); }
-        _activeAircraft = Fleet.FirstOrDefault(a => a.IsActive);
-        AircraftText = _activeAircraft?.Summary ?? "None yet: rent or buy one in the Hangar tab";
-
-        var held = _db.Licenses(_pilotId).ToHashSet();
-        Catalog.Clear();
-        foreach (var t in _hangar.Catalog().Where(t => held.Contains(t.License))) { t.CostFactor = _mode.CostFactor; Catalog.Add(t); }
-        Standings.Clear();
-        foreach (var r in _reputation.All(_pilotId)) Standings.Add(r);
-        LicenseList.Clear();
-        foreach (var l in _hangar.Licenses(_pilotId)) LicenseList.Add(l);
-        HangarTitle = $"Aircraft you can rent or buy with your licenses ({string.Join(", ", held.OrderBy(HangarRules.LicenseOrder))}). Rentals and purchases happen at {CurrentAirport}.";
-    }
-
-    partial void OnFlightActiveChanged(bool value) => NotifyHangarCommands();
-    partial void OnReadyChanged(bool value) => NotifyHangarCommands();
 
     private void NotifyHangarCommands()
     {
@@ -1171,7 +1096,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             FlightInterrupted = false;
             HasCurrentJob = false;
             Phase = "No flight";
-            WaitingFor = "Enter a departure and arrival, then start a flight.";
+            WaitingFor = "";
             AddLog("Interrupted flight given up: no pay, no costs.");
             RefreshPilot();
             RefreshBoard();
@@ -1299,6 +1224,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         CanJump = _mode.CanJump;
         FailuresAllowed = _mode.FailureFactor > 0;
         RankTitle = rank.Title;
+        RankLine = $"{rank.Title}, {p.Xp:N0} XP";
         XpText = next is null ? $"{p.Xp:N0} XP (top rank)" : $"{p.Xp:N0} / {next.MinXp:N0} XP to {next.Title}";
         RankProgress = next is null ? 1 : (double)(p.Xp - rank.MinXp) / (next.MinXp - rank.MinXp);
         CashText = $"{p.Cash:N0} cr";
@@ -1322,6 +1248,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             WaitingFor = _session.WaitingFor ?? "";
             UpdateDeadline();
         }
+        if (_session.FlightActive && !FlightInterrupted)
+        {
+            Phase = _session.Phase?.ToString() ?? "";
+            WaitingFor = _session.WaitingFor ?? "";
+            if (HasCurrentJob) UpdateDeadline();
+        }
         var box = Volatile.Read(ref _latestBox);
         if (box is null) return;
         var t = box.Value;
@@ -1338,13 +1270,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             MapView.UpdateAircraft(new MapPoint(t.Lat, t.Lon), t.HeadingTrue, _session.FlightActive);
         ParkingBrake = t.ParkingBrake;
         EnginesRunning = t.AnyEngineRunning;
-
-        if (_session.FlightActive && !FlightInterrupted)
-        {
-            Phase = _session.Phase?.ToString() ?? "";
-            WaitingFor = _session.WaitingFor ?? "";
-            if (HasCurrentJob) UpdateDeadline();
-        }
     }
 
     private void ShowCurrentJob(string title, string detail)
@@ -1437,6 +1362,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void AddLog(string m)
     {
+        LastMessage = m;
+        if (FreeFlightOpen || OptionsOpen) CardMessage = m;
         Events.Insert(0, $"{DateTime.Now:HH:mm:ss}  {m}");
         while (Events.Count > 200) Events.RemoveAt(Events.Count - 1);
     }

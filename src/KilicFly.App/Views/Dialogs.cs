@@ -19,12 +19,16 @@ public static class Dialogs
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = (Brush)Application.Current.FindResource("Bg"),
             Foreground = (Brush)Application.Current.FindResource("Text"),
+            FontFamily = (FontFamily)Application.Current.FindResource("AppFont"),
+            FontSize = 14,
             ShowInTaskbar = false,
         };
         if (Application.Current.MainWindow is { IsLoaded: true } owner && owner != w) w.Owner = owner;
         else w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         return w;
     }
+
+    private static Style Primary => (Style)Application.Current.FindResource("Primary");
 
     private static TextBlock Label(string text) => new()
     {
@@ -55,7 +59,7 @@ public static class Dialogs
     {
         var w = MakeWindow(title, 380);
         var box = new TextBox { Text = initial, MaxLength = 40 };
-        var ok = new Button { Content = "OK", IsDefault = true, Padding = new Thickness(18, 4, 18, 4), Margin = new Thickness(0, 0, 8, 0) };
+        var ok = new Button { Content = "OK", Style = Primary, IsDefault = true, Padding = new Thickness(18, 4, 18, 4), Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 4, 12, 4) };
         ok.Click += (_, _) => w.DialogResult = true;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
@@ -79,11 +83,11 @@ public static class Dialogs
         var error = new TextBlock { Foreground = (Brush)Application.Current.FindResource("Bad"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
         var panel = new StackPanel { Margin = new Thickness(20) };
         panel.Children.Add(new TextBlock { Text = "Start your career", FontSize = 20, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(Label("PILOT NAME"));
+        panel.Children.Add(Label("Pilot name"));
         panel.Children.Add(name);
-        panel.Children.Add(Label("HOME AIRPORT (ICAO)"));
+        panel.Children.Add(Label("Home airport (ICAO)"));
         panel.Children.Add(home);
-        panel.Children.Add(Label("DIFFICULTY (CAN'T BE CHANGED LATER)"));
+        panel.Children.Add(Label("Difficulty (can't be changed later)"));
 
         var choices = new List<(RadioButton Button, GameMode Mode)>();
         foreach (var m in GameModes.All)
@@ -109,7 +113,7 @@ public static class Dialogs
         }
         panel.Children.Add(error);
 
-        var start = new Button { Content = "Start career", IsDefault = true, Padding = new Thickness(18, 5, 18, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var start = new Button { Content = "Start career", Style = Primary, IsDefault = true, Padding = new Thickness(18, 5, 18, 5), Margin = new Thickness(0, 0, 8, 0) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         buttons.Children.Add(start);
         if (canCancel) buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 5, 12, 5) });

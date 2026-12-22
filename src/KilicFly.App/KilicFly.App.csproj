@@ -17,6 +17,9 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\kilicfly.ico" />
+    <Resource Include="Assets\Fonts\*.ttf" />
+    <Resource Include="Assets\Aircraft\*.jpg" />
+    <Resource Include="Assets\Aircraft\credits.json" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\KilicFly.Core\KilicFly.Core.csproj" />

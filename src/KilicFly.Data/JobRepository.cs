@@ -166,11 +166,16 @@ public sealed class JobRepository(Database db)
             new { jobId, flightId, status = delivered ? "completed" : "failed" });
     }
 
-    /// <summary>Puts an accepted job back on the board (a multi-job flight that couldn't start).</summary>
+    /// <summary>Puts an accepted job back on the board (a multi-job flight that couldn't start, or a flight given up).</summary>
     public void Unaccept(long jobId)
     {
         using var c = db.Open();
-        c.Execute("UPDATE jobs SET status = 'available', pilot_id = NULL, accepted_utc = NULL WHERE id = @jobId AND status = 'in_progress'", new { jobId });
+        using var tx = c.BeginTransaction();
+        // The given-up flight stays in the logbook without the job: offers get deleted when they expire, and a
+        // logbook entry that still pointed at one would block that.
+        if (c.Execute("UPDATE jobs SET status = 'available', pilot_id = NULL, accepted_utc = NULL WHERE id = @jobId AND status = 'in_progress'", new { jobId }, tx) > 0)
+            c.Execute("UPDATE flight_logs SET job_id = NULL WHERE job_id = @jobId", new { jobId }, tx);
+        tx.Commit();
     }
 
     /// <summary>Fails contracts left 'in progress' by a closed app, except <paramref name="keep"/>, those of the flight that carries on.</summary>
@@ -213,11 +218,30 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
         {
             if (_picked == value) return;
             _picked = value;
-            PropertyChanged?.Invoke(this, new(nameof(Picked)));
-            PropertyChanged?.Invoke(this, new(nameof(PickText)));
+            Changed(nameof(Picked), nameof(PickText));
         }
     }
-    public string PickText => Picked ? "\u2713 Added" : "+ Add";
+    public string PickText => Picked ? "Added" : "Add";
+
+    private string _addProblem = "";
+    /// <summary>Why it can't join the jobs already added (set by the app), empty if it can.</summary>
+    public string AddProblem
+    {
+        get => _addProblem;
+        set
+        {
+            if (_addProblem == value) return;
+            _addProblem = value;
+            Changed(nameof(AddProblem), nameof(CanAdd), nameof(AddTip));
+        }
+    }
+    public bool CanAdd => AddProblem.Length == 0;
+    public string AddTip => CanAdd ? "Carry it together with other jobs to the same airport" : AddProblem;
+
+    private void Changed(params string[] names)
+    {
+        foreach (var n in names) PropertyChanged?.Invoke(this, new(n));
+    }
 
     public BundleItem ToBundleItem() => new(Id, Dep, Arr, DistanceNm, (int)PayloadLbs, (int)Pax, License, TimeLimitMin);
 
@@ -255,9 +279,28 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
         JobKind.Medical => "Medical",
         _ => "Cargo",
     };
-    /// <summary>Destination weather for the board (set by the app after a METAR fetch).</summary>
-    public string WeatherText { get; set; } = "";
-    public double WeatherFactor { get; set; } = 1;
+    /// <summary>Destination weather and its extra pay (set by the app after a METAR fetch).</summary>
+    public string WeatherText { get; private set; } = "";
+    /// <summary>VFR, MVFR, IFR or LIFR; empty when unknown.</summary>
+    public string WeatherCategory { get; private set; } = "";
+    public double WeatherFactor { get; private set; } = 1;
+
+    public void SetWeather(Metar? there, double factor)
+    {
+        WeatherCategory = there?.Category.ToString() ?? "";
+        WeatherFactor = factor;
+        WeatherText = WeatherCategory + (factor > 1 ? $"{(there is null ? "Weather" : "")} +{Math.Round((factor - 1) * 100)}%" : "");
+        Changed(nameof(WeatherCategory), nameof(WeatherFactor), nameof(WeatherText));
+    }
+
+    // Wording for the job cards.
+    public string Title => ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
+    public string WhatText => $"{KindText}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
+    public string PlaceText => $"{Arr}, {DistanceNm:F0} nm";
+    public bool HasLimit => TimeLimitMin is not null;
+    /// <summary>The time limit in this career mode, in minutes.</summary>
+    public double? LimitMinutes => TimeLimitMin * DeadlineFactor;
+    public string TimeText => LimitMinutes is { } m ? $"Deliver in {JobBoardView.Duration(m)}" : $"Open for {ExpiresText}";
     public string LoadText => Pax > 0 ? $"{Pax} pax ({PayloadLbs:N0} lb)" : $"{PayloadLbs:N0} lb";
     public string DistanceText => $"{DistanceNm:F0} nm";
     public string RewardText => $"{Reward:N0} cr";

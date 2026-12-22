@@ -66,4 +66,30 @@ public class BundleTests
         Assert.Equal(2, stats.CargoJobs);
         Assert.Equal(1, stats.MedicalJobs);
     }
+
+    [Fact]
+    public void A_given_up_job_can_still_expire()
+    {
+        var db = new Database(Path.Combine(Directory.CreateTempSubdirectory().FullName, "t.db"));
+        db.EnsureCreated();
+        using (var c = db.Open())
+            c.Execute("INSERT INTO airports(ident, type, name, lat, lon, longest_rwy_ft, has_paved_rwy) VALUES ('LTBA', 'large_airport', 'Ataturk', 40.97, 28.81, 9843, 1), ('LTBU', 'medium_airport', 'Corlu', 41.13, 27.91, 9843, 1)");
+        var pilot = db.CreatePilot("Test", "LTBA", GameModes.Normal);
+        using (var c = db.Open())
+            c.Execute("""
+                INSERT INTO jobs(id, kind, dep_icao, arr_icao, distance_nm, pax, payload_lbs, cargo_desc, required_license, min_rank, reward, xp_reward, expires_utc)
+                VALUES (1, 'cargo', 'LTBA', 'LTBU', 60, 0, 300, 'Boxes', 'SEP', 1, 1000, 50, datetime('now', '-1 minute'))
+                """);
+        var jobs = new JobRepository(db);
+        var logbook = new FlightLogRepository(db);
+        Assert.True(jobs.Accept(1, pilot));
+        var plan = new FlightPlan(db.FindAirport("LTBA")!, db.FindAirport("LTBU")!, 300, TimeSpan.Zero, TimeSpan.Zero);
+        var flight = logbook.Start(pilot, 1, null, plan, "test");
+        logbook.Drop(flight);
+        jobs.Unaccept(1);
+
+        jobs.EnsureBoard(db.FindAirport("LTBA")!, HangarRules.Catalog[1].AsClass(), 1); // deletes the expired offer
+        Assert.DoesNotContain(jobs.Board("LTBA"), j => j.Description == "Boxes");
+        Assert.Single(logbook.Recent(pilot)); // the flight stays in the logbook
+    }
 }
