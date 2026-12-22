@@ -35,6 +35,7 @@ public sealed partial class MainViewModel
     private void OpenOptions()
     {
         CardMessage = "";
+        RefreshConnector();
         OptionsOpen = true;
     }
 

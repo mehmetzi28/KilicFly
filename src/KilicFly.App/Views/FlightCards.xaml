@@ -87,6 +87,12 @@
                                 ToolTip="Fetch your latest SimBrief plan: it fills the route, and Fly uses its fuel, payload and .PLN"/>
                         <TextBox Text="{Binding SimBriefUser, UpdateSourceTrigger=PropertyChanged}" MaxLength="40" CharacterCasing="Normal"/>
                     </DockPanel>
+                    <TextBlock Text="MSFS 2024 tablet connector" Style="{StaticResource Label}" Margin="0,16,0,4"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="{Binding ConnectorButton}" Command="{Binding InstallConnectorCommand}" Margin="8,0,0,0" VerticalAlignment="Top"
+                                ToolTip="Adds a small KilicFly app to the tablet in MSFS 2024 (in the sim's Community folder). It loads your flight plans."/>
+                        <TextBlock Text="{Binding ConnectorStatus}" Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <TextBlock Text="{Binding CardMessage}" Style="{StaticResource CardNote}"/>
                     <Button Content="Done" Command="{Binding CloseCardCommand}" HorizontalAlignment="Right" Style="{StaticResource Filled}" Padding="20,8" Margin="0,18,0,0"/>
                 </StackPanel>

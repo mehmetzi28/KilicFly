@@ -8,3 +8,4 @@ obj/
 
 # OurAirports data: download from https://ourairports.com/data/ and put next to this file
 *.csv
+node_modules/

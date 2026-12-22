@@ -1,0 +1,16 @@
+{
+  "name": "kilicfly-connector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "KilicFly's app for the MSFS 2024 tablet (EFB): takes a flight plan from KilicFly and loads it into the sim",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test --test-force-exit test/*.test.js"
+  },
+  "devDependencies": {
+    "@microsoft/msfs-efb-api": "1.0.2",
+    "@microsoft/msfs-sdk": "2.1.1",
+    "esbuild": "0.25.12"
+  }
+}
