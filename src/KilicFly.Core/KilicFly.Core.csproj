@@ -4,7 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Coastlines for the job board map: Natural Earth 1:10m land (public domain), packed. See Coastlines.cs. -->
-    <EmbeddedResource Include="Data\land.bin.gz" LogicalName="land.bin.gz" />
+    <!-- Coastlines for the job board map: Natural Earth 1:10m land (public domain), packed. See Coastlines.cs.
+         WithCulture=false: Windows takes ".bin." for a language (Bini) and would move the file to a satellite assembly. -->
+    <EmbeddedResource Include="Data\land.bin.gz" LogicalName="land.bin.gz" WithCulture="false" />
   </ItemGroup>
 </Project>
