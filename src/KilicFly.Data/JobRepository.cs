@@ -18,6 +18,7 @@ public sealed class JobRepository(Database db)
             SELECT j.id AS Id, j.kind AS Kind, j.dep_icao AS Dep, j.arr_icao AS Arr, COALESCE(a.name, '') AS ArrName,
                    j.distance_nm AS DistanceNm, j.payload_lbs AS PayloadLbs, j.pax AS Pax, COALESCE(j.cargo_desc, '') AS Description,
                    COALESCE(a.lat, 0) AS ArrLat, COALESCE(a.lon, 0) AS ArrLon,
+                   COALESCE(a.longest_rwy_ft, 0) AS ArrRunwayFt, COALESCE(a.has_paved_rwy, 0) AS ArrPaved,
                    j.reward AS Reward, j.xp_reward AS Xp, j.time_limit_min AS TimeLimitMin, j.expires_utc AS ExpiresUtc,
                    j.required_license AS License, j.status AS Status
             FROM jobs j LEFT JOIN airports a ON a.ident = j.arr_icao
@@ -38,18 +39,28 @@ public sealed class JobRepository(Database db)
             """, new { id });
     }
 
+    // True for jobs (table jobs) whose destination has a runway the aircraft can use.
+    private const string UsableRunway =
+        "EXISTS (SELECT 1 FROM airports a WHERE a.ident = jobs.arr_icao AND a.longest_rwy_ft >= @runway AND (a.has_paved_rwy = 1 OR @unpaved))";
+
     /// <summary>Tops the board at an airport up to <paramref name="target"/> offers. Returns how many were added.</summary>
     public int EnsureBoard(AirportRef origin, AircraftClass ac, int rank, int target = 12, Random? rng = null, double payMultiplier = 1,
         bool replaceMismatched = true)
     {
         using var c = db.Open();
         c.Execute("DELETE FROM jobs WHERE status = 'available' AND expires_utc <= datetime('now')");
-        // Offers made for a different aircraft (another class, or more than this one can carry) make way for new ones.
+        var fit = new
+        {
+            icao = origin.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats, range = ac.RangeNm,
+            runway = ac.MinRunwayFt, unpaved = ac.UnpavedOk,
+        };
+        // Offers made for a different aircraft (another class, more than this one can carry, or a runway it can't use)
+        // make way for new ones.
         if (replaceMismatched) c.Execute(
-            """
+            $"""
             DELETE FROM jobs WHERE dep_icao = @icao AND status = 'available'
-              AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range)
-            """, new { icao = origin.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats, range = ac.RangeNm });
+              AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range OR NOT {UsableRunway})
+            """, fit);
         long have;
         if (replaceMismatched)
             have = c.ExecuteScalar<long>(
@@ -58,10 +69,10 @@ public sealed class JobRepository(Database db)
         {
             // An AI pilot's aircraft: leave the player's offers alone and make sure a few fit this aircraft.
             have = c.ExecuteScalar<long>(
-                """
+                $"""
                 SELECT COUNT(*) FROM jobs WHERE dep_icao = @icao AND status = 'available' AND required_license = @lic
-                  AND payload_lbs <= @payload AND pax <= @seats AND distance_nm <= @range
-                """, new { icao = origin.Icao, lic = ac.License, payload = ac.MaxPayloadLbs, seats = ac.Seats, range = ac.RangeNm });
+                  AND payload_lbs <= @payload AND pax <= @seats AND distance_nm <= @range AND {UsableRunway}
+                """, fit);
             target = Math.Min(target, 6);
         }
         if (have >= target) return 0;
@@ -182,6 +193,10 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
     public string ArrName { get; set; } = "";
     public double ArrLat { get; set; }
     public double ArrLon { get; set; }
+    public long ArrRunwayFt { get; set; }
+    public long ArrPaved { get; set; }
+    /// <summary>True when the destination's runway is long and hard enough for the aircraft.</summary>
+    public bool RunwayFits(AircraftType t) => ArrRunwayFt >= t.MinRunwayFt && (ArrPaved != 0 || t.UnpavedOk);
     public double DistanceNm { get; set; }
     public long PayloadLbs { get; set; }
     public long Pax { get; set; }

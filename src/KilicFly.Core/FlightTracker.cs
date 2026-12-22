@@ -87,8 +87,10 @@ public sealed class FlightTracker
     /// <summary>Call when the sim raises its "Crashed" system event.</summary>
     public void OnCrash(DateTime utc)
     {
-        if (Phase.IsFinal()) return;
+        // Before boarding the flight hasn't begun: a crash while still flying to the gate is not this flight's.
+        if (Phase.IsFinal() || Phase == FlightPhase.Preflight) return;
         Report.Crashed = true;
+        StopFuelCount();
         Log(utc, "crash", "Aircraft crashed");
         SetPhase(FlightPhase.Crashed, utc);
     }
@@ -96,15 +98,24 @@ public sealed class FlightTracker
     public void Abort(DateTime utc, string reason)
     {
         if (Phase.IsFinal()) return;
+        StopFuelCount();
         Log(utc, "abort", reason);
         SetPhase(FlightPhase.Aborted, utc);
+    }
+
+    /// <summary>A flight that ends before parking has no block-on fuel: use what is left now, or the whole tank counts as burned.</summary>
+    private void StopFuelCount()
+    {
+        if (Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn && _last is { } last) Report.FuelAtBlockOnLbs = last.FuelLbs;
     }
 
     // ---------------- continuous monitoring (every phase) ----------------
 
     private void Monitor(in Telemetry t, TimeSpan dt)
     {
-        if (string.IsNullOrEmpty(Report.AircraftTitle)) Report.AircraftTitle = t.AircraftTitle;
+        // The aircraft can still be swapped in the sim until it leaves the gate.
+        if (string.IsNullOrEmpty(Report.AircraftTitle) || Phase is FlightPhase.Preflight or FlightPhase.Boarding)
+            Report.AircraftTitle = t.AircraftTitle;
         // Time acceleration only counts once you've left the gate: speeding up the wait while parked changes nothing.
         if (Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn)
             Report.MaxSimRate = Math.Max(Report.MaxSimRate, t.SimRate);
@@ -115,20 +126,23 @@ public sealed class FlightTracker
             var impliedKts = nm / dt.TotalHours;
             var plausibleKts = Math.Max(_rules.TeleportKts, t.GroundSpeedKts * Math.Max(1, t.SimRate) * 2);
             // Repositioning before block-off (moving to the gate, or to the airport you jumped to) is fine.
-            if (nm > 0.5 && impliedKts > plausibleKts && !Report.SlewOrTeleport && Phase >= FlightPhase.TaxiOut)
+            var jumped = nm > 0.5 && impliedKts > plausibleKts;
+            if (jumped && !Report.SlewOrTeleport && Phase >= FlightPhase.TaxiOut)
             {
                 Report.SlewOrTeleport = true;
                 Log(t.TimeUtc, "penalty", $"Position jumped {nm:F1} nm in {dt.TotalSeconds:F1} s (slew or teleport)");
             }
 
-            if (Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn)
+            if (!jumped && Phase is >= FlightPhase.TaxiOut and <= FlightPhase.TaxiIn)
                 Report.DistanceFlownNm += nm;
 
             if (Phase.IsAirborne() || Phase is FlightPhase.TakeoffRoll or FlightPhase.Rollout)
             {
-                if (t.Overspeed) Report.OverspeedSeconds += dt.TotalSeconds;
+                // No samples arrive while the sim is paused, so a long gap says nothing about how long a warning was on.
+                var warned = Math.Min(dt.TotalSeconds, _rules.MaxWarningGap.TotalSeconds);
+                if (t.Overspeed) Report.OverspeedSeconds += warned;
                 // The horn sounding in the flare (or right at rotation) is normal technique, not a stall.
-                if (t.StallWarning && !t.OnGround && t.AltAglFt > _rules.StallIgnoreBelowAglFt) Report.StallSeconds += dt.TotalSeconds;
+                if (t.StallWarning && !t.OnGround && t.AltAglFt > _rules.StallIgnoreBelowAglFt) Report.StallSeconds += warned;
                 // Score sustained load only, in the air: single-frame G spikes (runway bumps, gear contact,
                 // sim glitches) are filtered by a ~0.3 s exponential average. Landing G is measured separately.
                 var a = 1 - Math.Exp(-dt.TotalSeconds / 0.3);
@@ -148,6 +162,7 @@ public sealed class FlightTracker
         else if ((_flippedSince ??= t.TimeUtc) <= t.TimeUtc - _rules.FlippedConfirm && Phase is not FlightPhase.Preflight)
         {
             Report.Crashed = true;
+            StopFuelCount();
             Log(t.TimeUtc, "crash", $"Aircraft flipped over (bank {t.BankDeg:F0}\u00b0, pitch {t.PitchDeg:F0}\u00b0)");
             SetPhase(FlightPhase.Crashed, t.TimeUtc);
             return;
@@ -176,7 +191,9 @@ public sealed class FlightTracker
     {
         if (!t.OnGround || !At(_plan.Departure, t))
         {
-            SetPhase(FlightPhase.Preflight, t.TimeUtc); // moved away (or teleported): start over
+            _boarded = TimeSpan.Zero; // moved away (or teleported): start over
+            _boardingComplete = false;
+            SetPhase(FlightPhase.Preflight, t.TimeUtc);
             return;
         }
 
@@ -322,6 +339,17 @@ public sealed class FlightTracker
             {
                 Report.Bounces++;
                 Log(t.TimeUtc, "bounce", $"Bounce #{Report.Bounces}");
+
+                // Coming down harder than the first contact is the landing that counts.
+                var vs = Math.Round(Math.Min((_last ?? t).VerticalSpeedFpm, t.VerticalSpeedFpm), 0);
+                if (vs < Report.LandingVsFpm)
+                {
+                    Report.LandingVsFpm = vs;
+                    Report.SimTouchdownFpm = null;
+                    _touchdownUtc = t.TimeUtc;
+                    _simTouchdownMaxFps = Math.Abs(t.TouchdownNormalVelocityFps);
+                    Log(t.TimeUtc, "touchdown", $"Harder touchdown after the bounce at {vs:F0} fpm, {Scorer.Classify(vs)}");
+                }
             }
             _bounceLiftoffUtc = null;
         }

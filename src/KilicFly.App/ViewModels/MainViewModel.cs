@@ -874,8 +874,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try
         {
             var arr = r.ActualArrivalIcao;
-            var newAirport = arr is not null && _career.IsNewAirport(_pilotId, arr, _career.LastFlightId(_pilotId));
-            var flight = new GoalFlight(o.Phase == FlightPhase.Completed, delivered, _activeJobKinds.FirstOrDefault() is var k && _activeJobKinds.Count > 0 ? k : null,
+            var newAirport = arr is not null && !r.SlewOrTeleport && _career.IsNewAirport(_pilotId, arr, _career.LastFlightId(_pilotId));
+            var flight = new GoalFlight(o.Phase == FlightPhase.Completed && !r.SlewOrTeleport, delivered, _activeJobKinds.FirstOrDefault() is var k && _activeJobKinds.Count > 0 ? k : null,
                 r.DistanceFlownNm, r.AirMinutes, r.LandingVsFpm ?? 0, o.Score.Score, newAirport, Math.Max(1, _activeJobKinds.Count), _activeJobKinds);
             if (newAirport) lines.Add($"New airport in your passport: {arr}");
             lines.AddRange(_career.RecordFlight(_pilotId, Today, flight));
@@ -1278,7 +1278,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var jobDelivered = false;
         if (_activeJobIds.Count > 0)
         {
-            var delivered = o.Phase == FlightPhase.Completed && !r.Diverted;
+            var delivered = r.Delivered(o.Phase);
             jobDelivered = delivered;
             foreach (var jobId in _activeJobIds) _jobs.Finish(jobId, delivered, o.FlightId);
             var change = Reputation.Change(delivered, s.Score,
@@ -1298,6 +1298,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         ResultTitle = o.Phase switch
         {
+            FlightPhase.Completed when r.SlewOrTeleport => $"Void: {r.DepartureIcao} \u2192 {r.PlannedArrivalIcao}",
             FlightPhase.Completed when r.Diverted => $"Diverted: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao ?? "?"}",
             FlightPhase.Completed => $"Completed: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao}",
             _ => $"{o.Phase}: {r.DepartureIcao} \u2192 {r.PlannedArrivalIcao}",

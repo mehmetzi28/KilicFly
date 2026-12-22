@@ -12,6 +12,8 @@ public sealed class AirportImporter(Database db)
     {
         using var c = db.Open();
         using var tx = c.BeginTransaction();
+        // A career points at its airports: check that when the new list is complete, not while the table is empty.
+        c.Execute("PRAGMA defer_foreign_keys = ON", transaction: tx);
         c.Execute("DELETE FROM runways; DELETE FROM airports;", transaction: tx);
 
         var airports = 0;
@@ -74,19 +76,26 @@ public sealed class AirportImporter(Database db)
             }
         }
 
-        // Denormalise runway facts the job generator filters on.
+        UpdateRunwayFacts(c, tx);
+
+        tx.Commit();
+        return (airports, runways);
+    }
+
+    /// <summary>
+    /// Denormalises the runway facts the job generator filters on. Water runways don't count: every aircraft
+    /// in the catalog lands on wheels.
+    /// </summary>
+    internal static void UpdateRunwayFacts(SqliteConnection c, SqliteTransaction? tx = null) =>
         c.Execute("""
             UPDATE airports SET
-              longest_rwy_ft = (SELECT MAX(length_ft) FROM runways r WHERE r.airport_ident = airports.ident AND r.closed = 0),
+              longest_rwy_ft = (SELECT MAX(length_ft) FROM runways r WHERE r.airport_ident = airports.ident AND r.closed = 0
+                                  AND upper(COALESCE(r.surface, '')) NOT LIKE 'WAT%'),
               has_paved_rwy  = EXISTS (SELECT 1 FROM runways r WHERE r.airport_ident = airports.ident AND r.closed = 0
                                         AND (upper(r.surface) LIKE 'ASP%' OR upper(r.surface) LIKE 'CON%'
                                           OR upper(r.surface) LIKE 'PEM%' OR upper(r.surface) LIKE 'BIT%'
                                           OR upper(r.surface) LIKE 'TAR%' OR upper(r.surface) LIKE 'PAVED%'))
             """, transaction: tx);
-
-        tx.Commit();
-        return (airports, runways);
-    }
 
     /// <summary>Imports OurAirports navaids.csv (VOR, NDB, DME ...), replacing what was there.</summary>
     public int ImportNavaids(string navaidsCsv)

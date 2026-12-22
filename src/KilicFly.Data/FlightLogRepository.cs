@@ -74,6 +74,7 @@ public sealed class FlightLogRepository(Database db)
         {
             FlightPhase.Crashed => "crashed",
             FlightPhase.Aborted => "aborted",
+            FlightPhase.Completed when r.SlewOrTeleport => "failed", // void: no passport stamp, no achievements
             FlightPhase.Completed when r.Diverted => "diverted",
             FlightPhase.Completed => "completed",
             _ => "failed",

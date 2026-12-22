@@ -18,6 +18,7 @@ public sealed record FlightRules
     public double RolloutEndKts { get; init; } = 30.0;
     public double StallIgnoreBelowAglFt { get; init; } = 100.0; // stall horn in the flare is not scored
     public double TeleportKts { get; init; } = 1200.0;       // implied speed between samples above this = slew/teleport
+    public TimeSpan MaxWarningGap { get; init; } = TimeSpan.FromSeconds(1); // longest gap between samples scored as overspeed or stall
     public TimeSpan TrackInterval { get; init; } = TimeSpan.FromSeconds(10);
     public double FlippedBankDeg { get; init; } = 60;        // on the ground and banked past this = on its side or inverted
     public double FlippedPitchDeg { get; init; } = 45;       // on the ground and pitched past this = nosed over
