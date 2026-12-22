@@ -34,12 +34,12 @@ public sealed class FlightTracker
     }
 
     public FlightPhase Phase { get; private set; } = FlightPhase.Preflight;
-    public FlightReport Report { get; } = new();
+    public FlightReport Report { get; private set; } = new();
     public TimeSpan BoardingRemaining => _boardingComplete ? TimeSpan.Zero : _plan.BoardingTime - _boarded;
     public TimeSpan UnloadingRemaining => _plan.UnloadingTime - _unloaded;
 
     /// <summary>One line telling the player what the tracker is waiting for. Show it in the UI.</summary>
-    public string WaitingFor => Phase switch
+    public string WaitingFor => Interrupted ? WaitingToResume : Phase switch
     {
         FlightPhase.Preflight => $"Park at {_plan.Departure.Icao} and set the parking brake to start boarding",
         FlightPhase.Boarding when !_boardingComplete => $"Boarding: {Fmt(BoardingRemaining)} left, stay parked",
@@ -61,9 +61,136 @@ public sealed class FlightTracker
     public event Action<FlightEvent>? EventLogged;
     public event Action<Telemetry>? TrackPoint;
 
+    // ---------------- interruptions: the sim or KilicFly was closed ----------------
+
+    /// <summary>True while the flight is on hold until the aircraft is back where it was.</summary>
+    public bool Interrupted { get; private set; }
+
+    /// <summary>When the last sample before the interruption came in.</summary>
+    public DateTime StoppedUtc { get; private set; }
+
+    /// <summary>
+    /// Set by the caller when the sim itself was started again since <see cref="StoppedUtc"/>. If it wasn't, only
+    /// KilicFly was away and the aircraft may have flown on, or even landed.
+    /// </summary>
+    public bool SimRestarted { get; set; }
+
+    /// <summary>Raised when an interrupted flight carries on. The argument is the time it stood still.</summary>
+    public event Action<TimeSpan>? Resumed;
+
+    public void Interrupt(DateTime utc)
+    {
+        if (Phase.IsFinal() || Interrupted) return;
+        Interrupted = true;
+        StoppedUtc = _last?.TimeUtc ?? utc;
+    }
+
+    public TrackerState Save(DateTime utc) =>
+        new(Phase, Report, _last, Interrupted ? StoppedUtc : _last?.TimeUtc ?? utc, _touchdownUtc, _fuelWarned);
+
+    /// <summary>A tracker that is on hold where the saved one stopped.</summary>
+    public static FlightTracker Restore(FlightPlan plan, TrackerState s, FlightRules? rules = null) => new(plan, rules)
+    {
+        Phase = s.Phase,
+        Report = s.Report,
+        _last = s.Last,
+        _touchdownUtc = s.TouchdownUtc,
+        _fuelWarned = s.FuelWarned,
+        Interrupted = !s.Phase.IsFinal(),
+        StoppedUtc = s.StoppedUtc,
+    };
+
+    private string WaitingToResume => Phase switch
+    {
+        <= FlightPhase.Boarding => $"Flight saved: park at {_plan.Departure.Icao} in the sim to carry on",
+        FlightPhase.TaxiOut or FlightPhase.TakeoffRoll => $"Flight saved: load the aircraft at {_plan.Departure.Icao} and press Start over",
+        FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent =>
+            $"Flight saved: put the aircraft in the air within {_rules.ResumeRadiusNm:F0} nm of where you were{Where}, or load it at {_plan.Departure.Icao} and press Start over",
+        _ => "Flight saved: load the aircraft where it landed to carry on",
+    };
+
+    private string Where => _last is { } l
+        ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $" ({l.Lat:F2}, {l.Lon:F2}, {l.AltitudeFt:F0} ft)") : "";
+
+    /// <summary>Whether the aircraft can start this flight again from the beginning.</summary>
+    public bool CanStartOver(in Telemetry t) => Interrupted && t.OnGround && At(_plan.Departure, t);
+
+    /// <summary>Carries on when the aircraft is back in a place that fits the flight. False = keep waiting.</summary>
+    private bool TryResume(in Telemetry t)
+    {
+        var gap = t.TimeUtc > StoppedUtc ? t.TimeUtc - StoppedUtc : TimeSpan.Zero;
+        if (Phase <= FlightPhase.Boarding || _last is not { } prev)
+        {
+            _boarded = TimeSpan.Zero; // still at the gate: just board again
+            _boardingComplete = false;
+            Carry(t, gap);
+            SetPhase(FlightPhase.Preflight, t.TimeUtc);
+            return true;
+        }
+
+        var nm = Geo.DistanceNm(prev.Lat, prev.Lon, t.Lat, t.Lon);
+        // The flight went on without KilicFly: count the time the distance took, not the time the sim was paused.
+        var flown = TimeSpan.Zero;
+        var landedUnseen = false;
+        if (!SimRestarted)
+        {
+            if (nm > 0.5 + _rules.TeleportKts * gap.TotalHours) return false;
+            if (t.OnGround && !At(_plan.Arrival, t) && At(_plan.Departure, t) && Phase.IsAirborne()) return false; // reloaded at the start
+            landedUnseen = t.OnGround && (Phase.IsAirborne() ||
+                Phase is FlightPhase.TaxiOut or FlightPhase.TakeoffRoll && At(_plan.Arrival, t) && !At(_plan.Departure, t));
+            if (nm > 0.5) flown = TimeSpan.FromHours(Math.Min(gap.TotalHours, nm / Math.Max(60, prev.GroundSpeedKts)));
+        }
+        else if (Phase.IsAirborne())
+        {
+            landedUnseen = t.OnGround && At(_plan.Arrival, t) && !At(_plan.Departure, t) && nm <= _rules.ResumeLandedNm;
+            if (!landedUnseen && (t.OnGround || nm > _rules.ResumeRadiusNm)) return false;
+        }
+        else if (Phase is FlightPhase.TaxiOut or FlightPhase.TakeoffRoll) return false; // nothing flown yet: start over
+        else if (!t.OnGround || nm > _rules.AirportRadiusNm) return false;
+
+        // The tanks are often filled differently in the new session: only fuel burned on this flight may count.
+        var aloft = Report.TakeoffUtc is { } off && Report.LandingUtc is null ? (prev.TimeUtc - off).TotalHours - Report.LostAirMinutes / 60 : 0;
+        var rate = aloft > 0.01 ? Math.Max(0, Report.FuelAtBlockOffLbs - prev.FuelLbs) / aloft : double.MaxValue;
+        var burned = flown > TimeSpan.Zero ? Math.Clamp(prev.FuelLbs - t.FuelLbs, 0, rate * flown.TotalHours * 1.5) : 0;
+        var refuelled = t.FuelLbs + burned - prev.FuelLbs;
+        Report.FuelAtBlockOffLbs += refuelled;
+        if (Report.BlockOnUtc is not null) Report.FuelAtBlockOnLbs += refuelled;
+
+        var lost = gap - flown;
+        if (Report.BlockOnUtc is null) Report.LostBlockMinutes += lost.TotalMinutes;
+        if (Report.TakeoffUtc is not null && Report.LandingUtc is null) Report.LostAirMinutes += lost.TotalMinutes;
+        if (flown > TimeSpan.Zero) Report.DistanceFlownNm += nm;
+
+        Carry(t, lost);
+        if (landedUnseen)
+        {
+            Report.TakeoffUtc ??= prev.TimeUtc;
+            Report.LandingUtc = t.TimeUtc;
+            Log(t.TimeUtc, "touchdown", "Landed while KilicFly was closed: the landing is not rated");
+            SetPhase(FlightPhase.TaxiIn, t.TimeUtc);
+        }
+        return true;
+    }
+
+    private void Carry(in Telemetry t, TimeSpan lost)
+    {
+        Interrupted = false;
+        SimRestarted = false;
+        _last = t; // the jump from the old position is not a teleport
+        _liftoffCandidate = null;
+        _bounceLiftoffUtc = null;
+        _flippedSince = null;
+        _gSmooth = 1.0;
+        _airCandidate = Phase;
+        _airCandidateSince = t.TimeUtc;
+        Log(t.TimeUtc, "resumed", "Flight resumed");
+        Resumed?.Invoke(lost);
+    }
+
     public void Update(in Telemetry t)
     {
         if (Phase.IsFinal()) return;
+        if (Interrupted && !TryResume(t)) return;
 
         var dt = _last is { } prev && t.TimeUtc > prev.TimeUtc ? t.TimeUtc - prev.TimeUtc : TimeSpan.Zero;
         Monitor(t, dt);
@@ -88,7 +215,7 @@ public sealed class FlightTracker
     public void OnCrash(DateTime utc)
     {
         // Before boarding the flight hasn't begun: a crash while still flying to the gate is not this flight's.
-        if (Phase.IsFinal() || Phase == FlightPhase.Preflight) return;
+        if (Phase.IsFinal() || Phase == FlightPhase.Preflight || Interrupted) return;
         Report.Crashed = true;
         StopFuelCount();
         Log(utc, "crash", "Aircraft crashed");

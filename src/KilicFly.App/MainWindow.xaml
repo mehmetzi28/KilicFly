@@ -249,6 +249,18 @@
                                         <TextBlock Text="{Binding WeatherStatus}" Foreground="{StaticResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding WeatherStatus}"/>
                                     </StackPanel>
                                 </DockPanel>
+                                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                                    <TextBlock Text="Fly to" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox Text="{Binding WantedAirport, UpdateSourceTrigger=PropertyChanged}" Width="80" CharacterCasing="Upper" VerticalAlignment="Center"
+                                             ToolTip="ICAO code of the airport you want to fly to, such as LTAI">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Enter" Command="{Binding RequestJobsCommand}"/>
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Content="Find jobs" Command="{Binding RequestJobsCommand}" Padding="12,4" Margin="6,0,10,0"
+                                            ToolTip="Puts up to 3 jobs to this airport on the board, at the normal pay"/>
+                                    <TextBlock Text="{Binding WantedStatus}" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding WantedStatus}"/>
+                                </DockPanel>
                                 <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="10,6" CornerRadius="6" Background="#1A2A3D">
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="{Binding PickedCount}" ContentStringFormat="Fly {0} job(s)" Command="{Binding FlyPickedCommand}" Padding="14,4" Margin="6,0,0,0"
@@ -731,6 +743,9 @@
                                 <TextBlock Text="{Binding CurrentJobTitle}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                 <TextBlock Text="{Binding CurrentJobDetail}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
                                 <TextBlock Text="{Binding CurrentJobDeadline}" Foreground="{StaticResource Accent}" FontSize="12" FontWeight="SemiBold" Margin="0,2,0,0"/>
+                                <Button Content="Start over" Command="{Binding StartOverCommand}" HorizontalAlignment="Left" Padding="12,4" Margin="0,8,0,0"
+                                        Visibility="{Binding FlightInterrupted, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="Load your aircraft at the departure airport, then press this to fly the job again from the gate with a full time limit. To give it up at no cost, press Abort."/>
                             </StackPanel>
                         </Border>
                         <UniformGrid Grid.Row="3" Columns="4" Rows="2">

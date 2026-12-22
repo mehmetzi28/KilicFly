@@ -71,6 +71,10 @@ public sealed class FlightReport
     /// <summary>True when the load reached its destination: finished there, and not by slewing or teleporting.</summary>
     public bool Delivered(FlightPhase finalPhase) => finalPhase == FlightPhase.Completed && !Diverted && !SlewOrTeleport;
 
-    public double AirMinutes => TakeoffUtc is { } t && LandingUtc is { } l ? (l - t).TotalMinutes : 0;
-    public double BlockMinutes => BlockOffUtc is { } o && BlockOnUtc is { } n ? (n - o).TotalMinutes : 0;
+    /// <summary>Minutes between block-off and block-on (and between takeoff and landing) when the flight stood still because the sim or KilicFly was closed.</summary>
+    public double LostBlockMinutes { get; set; }
+    public double LostAirMinutes { get; set; }
+
+    public double AirMinutes => TakeoffUtc is { } t && LandingUtc is { } l ? Math.Max(0, (l - t).TotalMinutes - LostAirMinutes) : 0;
+    public double BlockMinutes => BlockOffUtc is { } o && BlockOnUtc is { } n ? Math.Max(0, (n - o).TotalMinutes - LostBlockMinutes) : 0;
 }

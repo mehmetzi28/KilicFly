@@ -5,11 +5,54 @@ namespace KilicFly.Data;
 
 public sealed class FlightLogRepository(Database db)
 {
-    /// <summary>Flights left 'in progress' when the app was closed can never finish: mark them aborted.</summary>
-    public int CloseAbandoned()
+    /// <summary>
+    /// Marks flights left 'in progress' by a closed app as aborted, except <paramref name="keepFlightId"/>, the one that carries on.
+    /// </summary>
+    public int CloseAbandoned(long? keepFlightId = null)
     {
         using var c = db.Open();
-        return c.Execute("UPDATE flight_logs SET result = 'aborted' WHERE result = 'in_progress'");
+        c.Execute("DELETE FROM flight_saves WHERE flight_id <> COALESCE(@keepFlightId, -1)", new { keepFlightId });
+        return c.Execute("UPDATE flight_logs SET result = 'aborted' WHERE result = 'in_progress' AND id <> COALESCE(@keepFlightId, -1)", new { keepFlightId });
+    }
+
+    /// <summary>Stores the flight in progress, replacing its previous save.</summary>
+    public void Save(FlightSave save, DateTime utc)
+    {
+        using var c = db.Open();
+        c.Execute(
+            """
+            INSERT INTO flight_saves(flight_id, saved_utc, state) VALUES (@FlightId, @t, @state)
+            ON CONFLICT(flight_id) DO UPDATE SET saved_utc = excluded.saved_utc, state = excluded.state
+            """, new { save.FlightId, t = utc.ToString("O"), state = save.ToJson() });
+    }
+
+    /// <summary>The pilot's flight that was in progress when the app closed, or null.</summary>
+    public FlightSave? LoadSave(long pilotId)
+    {
+        using var c = db.Open();
+        var json = c.QueryFirstOrDefault<string>(
+            """
+            SELECT s.state FROM flight_saves s JOIN flight_logs f ON f.id = s.flight_id
+            WHERE f.pilot_id = @pilotId AND f.result = 'in_progress' ORDER BY s.flight_id DESC LIMIT 1
+            """, new { pilotId });
+        return json is null ? null : FlightSave.FromJson(json);
+    }
+
+    /// <summary>Gives up an interrupted flight: no pay, no costs, nothing moves.</summary>
+    public void Drop(long flightId)
+    {
+        using var c = db.Open();
+        using var tx = c.BeginTransaction();
+        c.Execute("UPDATE flight_logs SET result = 'aborted' WHERE id = @flightId", new { flightId }, tx);
+        c.Execute("DELETE FROM flight_saves WHERE flight_id = @flightId", new { flightId }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Forgets the track flown so far, for a flight that starts over.</summary>
+    public void ClearTrack(long flightId)
+    {
+        using var c = db.Open();
+        c.Execute("DELETE FROM track_points WHERE flight_id = @flightId", new { flightId });
     }
 
     /// <summary>Newest flights first, for the logbook view.</summary>
@@ -135,6 +178,7 @@ public sealed class FlightLogRepository(Database db)
                 WHERE id = @aid
                 """, new { arr = r.ActualArrivalIcao, air = r.AirMinutes / 60.0, loss = conditionLoss, aid }, tx);
 
+        c.Execute("DELETE FROM flight_saves WHERE flight_id = @flightId", new { flightId }, tx);
         tx.Commit();
     }
 }

@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
 
     public Database(string? path = null)
     {
@@ -251,6 +251,18 @@ public sealed class Database
         }
         // v14: water runways no longer count as a place to land a job.
         if (current is >= 1 and < 14) AirportImporter.UpdateRunwayFacts(c);
+        if (current < 15)
+        {
+            // v15: the flight in progress, so it can carry on after KilicFly or the sim was closed.
+            c.Execute(
+                """
+                CREATE TABLE IF NOT EXISTS flight_saves (
+                    flight_id INTEGER PRIMARY KEY REFERENCES flight_logs(id) ON DELETE CASCADE,
+                    saved_utc TEXT NOT NULL,
+                    state     TEXT NOT NULL
+                )
+                """);
+        }
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }
 
@@ -480,7 +492,7 @@ public sealed class Database
         c.Execute("PRAGMA defer_foreign_keys = ON", transaction: tx); // pilots and aircraft point at each other
         foreach (var table in new[]
                  {
-                     "track_points", "flight_events", "ai_flights", "ai_pilots", "companies", "transactions", "daily_goals",
+                     "flight_saves", "track_points", "flight_events", "ai_flights", "ai_pilots", "companies", "transactions", "daily_goals",
                      "achievements", "airport_reputation", "flight_logs", "jobs", "pilot_licenses", "loans",
                  })
             if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = @table", new { table }, tx) > 0)
