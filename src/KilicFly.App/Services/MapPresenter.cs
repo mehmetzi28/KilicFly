@@ -34,6 +34,8 @@ public sealed class MapPresenter
     private readonly MemoryLayer _ai = new("Company flights");
     private readonly List<Coordinate> _trackPoints = [];
     private MapPoint? _lastTrack;
+    private const int MaxTrackPoints = 2_000;
+    private double _trackStepNm = 0.05;
     private bool _followAircraft = true;
 
     public MapPresenter()
@@ -140,16 +142,23 @@ public sealed class MapPresenter
     {
         _trackPoints.Clear();
         _lastTrack = null;
+        _trackStepNm = 0.05;
         DrawTrack();
     }
 
-    /// <summary>Appends a live position when it has moved about 100 m, and moves the aircraft symbol.</summary>
+    /// <summary>Appends a live position when it has moved about 100 m (more on a long flight), and moves the aircraft symbol.</summary>
     public void UpdateAircraft(MapPoint at, double headingTrue, bool recordTrack)
     {
-        if (recordTrack && (_lastTrack is not { } last || Core.Geo.DistanceNm(last.Lat, last.Lon, at.Lat, at.Lon) > 0.05))
+        if (recordTrack && (_lastTrack is not { } last || Core.Geo.DistanceNm(last.Lat, last.Lon, at.Lat, at.Lon) > _trackStepNm))
         {
             _trackPoints.Add(ToCoordinate(at));
             _lastTrack = at;
+            if (_trackPoints.Count > MaxTrackPoints)
+            {
+                // The whole line is drawn again for each new point, so a long flight keeps every second one and adds fewer.
+                for (var i = _trackPoints.Count - 2; i > 0; i -= 2) _trackPoints.RemoveAt(i);
+                _trackStepNm *= 2;
+            }
             DrawTrack();
         }
 

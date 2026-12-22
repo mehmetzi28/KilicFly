@@ -75,6 +75,9 @@ public sealed class FlightReport
     public double LostBlockMinutes { get; set; }
     public double LostAirMinutes { get; set; }
 
+    /// <summary>Minutes flown up to now, without the time the flight stood still. 0 before takeoff.</summary>
+    public double MinutesSinceTakeoff(DateTime utc) => TakeoffUtc is { } off ? Math.Max(0, (utc - off).TotalMinutes - LostAirMinutes) : 0;
+
     public double AirMinutes => TakeoffUtc is { } t && LandingUtc is { } l ? Math.Max(0, (l - t).TotalMinutes - LostAirMinutes) : 0;
     public double BlockMinutes => BlockOffUtc is { } o && BlockOnUtc is { } n ? Math.Max(0, (n - o).TotalMinutes - LostBlockMinutes) : 0;
 }

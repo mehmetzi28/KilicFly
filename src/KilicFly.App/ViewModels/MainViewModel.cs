@@ -65,10 +65,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _session.Resumed += due => _ui.InvokeAsync(() => { _activeDeadlineUtc = _activeJobIds.Count > 0 ? due : null; UpdateDeadline(); });
         _session.Finished += o => _ui.InvokeAsync(() => OnFinished(o));
 
-        _uiTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (_, _) => RefreshLive(), _ui);
+        // Above input: a stream of mouse messages (an open tooltip is enough) must not freeze the live numbers.
+        _uiTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Normal, (_, _) => RefreshLive(), _ui);
         _uiTimer.Start();
 
-        _ = InitialiseAsync();
+        _ = StartAsync();
     }
 
     // ---------- bindable state ----------
@@ -185,7 +186,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        var payload = double.TryParse(PayloadLbs, out var p) ? p : 0;
+        var payload = 0.0;
+        if (PayloadLbs.Trim().Length > 0 && (!TypedNumber.TryParse(PayloadLbs, out payload) || payload < 0))
+        {
+            AddLog($"The payload \"{PayloadLbs.Trim()}\" isn't a weight in pounds. Type a number, or leave it empty.");
+            return;
+        }
         var nm = Geo.DistanceNm(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
         var reward = Economy.FreeFlightReward;
         var xp = Economy.FlightXp(nm);
@@ -267,14 +273,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var reward = (int)Math.Round(jobs.Sum(j => j.Reward) * wxFactor);
         var loadText = pax > 0 ? $"{pax} pax ({payloadLbs:N0} lb)" : $"{payloadLbs:N0} lb";
         var what = jobs.Count == 1 ? first.Description : string.Join(" + ", jobs.Select(j => j.Description));
-        var fromSimBrief = _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
+        var fromSimBrief = AutoLoad && _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
         var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
         var loadout = AutoLoad ? new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel) : null;
         var context = new FlightContext(_activeJobIds, _activeJobKinds,
             jobs.Count == 1
                 ? $"{first.KindText}, {first.Dep} \u2192 {first.Arr} {first.ArrName}"
                 : $"{jobs.Count} jobs, {first.Dep} \u2192 {first.Arr} {first.ArrName}",
-            $"{what} \u00b7 {loadText} \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
+            $"{what} \u00b7 {payloadLbs:N0} lb \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, (int)jobs.Sum(j => j.Xp), first.Id, aircraft,
             PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode, context);
         ShowNewFlightOnMap(dep, arr!);
@@ -284,7 +290,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ShowCurrentJob(context.Title, context.Detail);
 
         foreach (var j in jobs)
-            AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.LoadText}, pays up to {j.Reward:N0} cr.");
+            AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.PayloadLbs:N0} lb, pays up to {j.Reward:N0} cr.");
         if (jobs.Count > 1) AddLog($"{jobs.Count} jobs on one flight: {loadText}, {first.DistanceText}, pays up to {reward:N0} cr in total.");
         if (wxWhy.Length > 0) AddLog(wxWhy + ".");
         foreach (var line in WeatherWarnings(first.Dep, first.Arr, aircraft.Type)) AddLog("\u26a0 " + line);
@@ -355,7 +361,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanRequestJobs))]
     private void RequestJobs()
     {
-        var icao = WantedAirport.Trim().ToUpperInvariant();
+        var icao = IcaoCode.Clean(WantedAirport);
         if (_db.FindAirport(CurrentAirport) is not { } origin) return;
         var here = _activeAircraft is { } a && a.LocationIcao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase) ? a : null;
         var ac = here?.ToType().AsClass() ?? AircraftClasses.Best(_db.Licenses(_pilotId));
@@ -437,13 +443,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         try { log = [.. _operations.Tick(_pilotId, DateTime.UtcNow, Random.Shared), .. _finance.ProcessLoans(_pilotId, DateTime.UtcNow)]; }
         catch (Exception ex) { App.Log("Company tick", ex); return; }
         foreach (var m in log) AddLog(m);
-        if (log.Count > 0)
-        {
-            RefreshPilot();
-            if (!FlightActive) RefreshBoard();
-        }
+        // Also when time alone changed something: a new day brings new goals and fuel prices, and offers run out.
+        var newDay = _shownDays != (Today, DateOnly.FromDateTime(DateTime.UtcNow));
+        if (log.Count > 0 || newDay) RefreshPilot();
+        if (!FlightActive && (log.Count > 0 || newDay || Jobs.Any(j => CompanyRepository.FromSql(j.ExpiresUtc) <= DateTime.UtcNow))) RefreshBoard();
+        _shownDays = (Today, DateOnly.FromDateTime(DateTime.UtcNow));
         DrawAiFlights();
     }
+
+    private (DateOnly Local, DateOnly Utc) _shownDays; // the goals change at local midnight, the fuel price at UTC midnight
 
     private void DrawAiFlights()
     {
@@ -510,6 +518,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode);
         Events.Clear();
         HasResult = false;
+        _picked.Clear();
+        _wanted = WantedAirport = WantedStatus = "";
+        SelectedFlight = null;
         RefreshPilot();
         Departure = CurrentAirport;
         Arrival = "";
@@ -557,6 +568,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void CheatAddCash()
     {
         if (!TryNumber(CheatCash, out var amount) || amount == 0) { AddLog("Type an amount of credits (negative takes money away)."); return; }
+        amount = Math.Clamp(amount, -1_000_000_000, 1_000_000_000);
         _cheats.AddCash(_pilotId, amount);
         Cheated($"{amount:+#,0;-#,0} cr.");
     }
@@ -565,7 +577,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void CheatAddXp()
     {
         if (!TryNumber(CheatXp, out var xp) || xp == 0) { AddLog("Type an amount of XP."); return; }
-        _cheats.AddXp(_pilotId, (int)Math.Clamp(xp, -10_000_000, 10_000_000));
+        xp = Math.Clamp(xp, -10_000_000, 10_000_000);
+        _cheats.AddXp(_pilotId, (int)xp);
         Cheated($"{xp:+#,0;-#,0} XP.");
     }
 
@@ -574,7 +587,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         if (!double.TryParse(CheatHours.Replace(',', '.').Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var h) || h == 0)
         { AddLog("Type a number of hours."); return; }
-        _cheats.AddHours(_pilotId, Math.Clamp(h, -100_000, 100_000));
+        h = Math.Clamp(h, -100_000, 100_000);
+        _cheats.AddHours(_pilotId, h);
         Cheated($"{h:+0.#;-0.#} flight hours.");
     }
 
@@ -631,7 +645,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task LoadBoardWeatherAsync(string origin)
     {
         var jobs = Jobs.ToList();
-        if (!await _weather.RefreshAsync(jobs.Select(j => j.Arr).Prepend(origin)))
+        var online = await _weather.RefreshAsync(jobs.Select(j => j.Arr).Prepend(origin));
+        if (!CurrentAirport.Equals(origin, StringComparison.OrdinalIgnoreCase)) return; // you moved on while it loaded
+        if (!online)
         {
             WeatherStatus = "Real-world weather is unavailable (no internet?), so jobs pay no weather bonus.";
             return;
@@ -668,14 +684,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             lines.Add($"{label} {icao} {_db.FindAirportName(icao)}");
             if (_weather.CachedMetar(icao) is { } m)
             {
-                lines.Add($"  METAR  {m.Raw}");
+                lines.Add($"  {(m.Raw.StartsWith("METAR") || m.Raw.StartsWith("SPECI") ? "" : "METAR ")}{m.Raw}");
                 lines.Add($"  {m.Decoded}");
                 if (Metars.BestRunway(m, _db.Runways(icao)) is { } rw)
                     lines.Add($"  Best runway {rw.Runway}: {(rw.HeadKt >= 0 ? $"headwind {rw.HeadKt}" : $"tailwind {-rw.HeadKt}")} kt, crosswind {rw.CrossKt} kt" +
                               (type is null ? "" : $" (your {type.IcaoType} limit {Metars.CrosswindLimitKt(type.License)} kt)"));
             }
             else lines.Add("  No METAR (the airport has no weather station). Check the nearest big airport.");
-            if (_weather.CachedTaf(icao) is { } taf) lines.Add($"  TAF  {taf}");
+            if (_weather.CachedTaf(icao) is { } taf) lines.Add($"  {(taf.StartsWith("TAF") ? "" : "TAF ")}{taf}");
             lines.Add("");
         }
         var (factor, why) = Metars.PayFactor(_weather.CachedMetar(depIcao), _weather.CachedMetar(arrIcao));
@@ -688,8 +704,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task ShowBriefingAsync(string dep, string arr)
     {
-        dep = dep.Trim().ToUpperInvariant();
-        arr = arr.Trim().ToUpperInvariant();
+        dep = IcaoCode.Clean(dep);
+        arr = IcaoCode.Clean(arr);
         if (!await _weather.RefreshAsync([dep, arr]))
         {
             AddLog("Couldn't get weather from aviationweather.gov (no internet?).");
@@ -900,7 +916,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool CanSendPlan() => Ready && Departure.Trim().Length >= 3 && Arrival.Trim().Length >= 3;
 
     [RelayCommand(CanExecute = nameof(CanSendPlan))]
-    private Task SendPlan() => SendPlanAsync(Departure.Trim(), Arrival.Trim());
+    private Task SendPlan() => SendPlanAsync(IcaoCode.Clean(Departure), IcaoCode.Clean(Arrival));
 
     /// <summary>
     /// Builds a realistic plan for the aircraft in use, saves it as a .PLN and gives it to MSFS: through the tablet
@@ -1159,6 +1175,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private sealed record Box(Telemetry Value);
     private Box? _latestBox;
 
+    private async Task StartAsync()
+    {
+        try { await InitialiseAsync(); }
+        catch (Exception ex)
+        {
+            App.Log("Startup", ex);
+            SetupText = $"KilicFly couldn't start properly: {ex.Message} Details are in {App.CrashLogPath}.";
+        }
+    }
+
     private async Task InitialiseAsync()
     {
         if (_db.AirportCount() == 0)
@@ -1176,8 +1202,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         if (_db.NavaidCount() == 0 && FindCsvFolder() is { } navFolder && File.Exists(Path.Combine(navFolder, "navaids.csv")))
         {
-            var n = await Task.Run(() => new AirportImporter(_db).ImportNavaids(Path.Combine(navFolder, "navaids.csv")));
-            SetupText = $"Imported {n:N0} navaids for flight plans.";
+            try
+            {
+                var n = await Task.Run(() => new AirportImporter(_db).ImportNavaids(Path.Combine(navFolder, "navaids.csv")));
+                SetupText = $"Imported {n:N0} navaids for flight plans.";
+            }
+            catch (Exception ex)
+            {
+                // Only flight plans use them, so a damaged file mustn't stop everything else.
+                App.Log("Navaids", ex);
+                SetupText = $"navaids.csv couldn't be read, so flight plans have no VORs: {ex.Message}";
+            }
         }
 
         FlightSave? save = null;
@@ -1276,7 +1311,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Payload = $"{t.PayloadLbs:N0} lb";
         GForce = $"{t.GForce:F2} G";
         OnGround = t.OnGround;
-        if (t.Lat != 0 || t.Lon != 0)
+        if (!t.InSimMenu)
             MapView.UpdateAircraft(new MapPoint(t.Lat, t.Lon), t.HeadingTrue, _session.FlightActive);
         ParkingBrake = t.ParkingBrake;
         EnginesRunning = t.AnyEngineRunning;

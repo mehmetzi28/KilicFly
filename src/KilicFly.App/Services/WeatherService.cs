@@ -33,7 +33,7 @@ public sealed class WeatherService
             var metars = await Http.GetStringAsync($"https://aviationweather.gov/api/data/metar?ids={ids}&format=raw");
             string tafs;
             try { tafs = await Http.GetStringAsync($"https://aviationweather.gov/api/data/taf?ids={ids}&format=raw"); }
-            catch (HttpRequestException) { tafs = ""; }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { tafs = ""; } // the METARs still count
 
             var m = Metars.SplitReports(metars).Select(Metars.Parse).OfType<Metar>()
                 .GroupBy(x => x.Icao).ToDictionary(g => g.Key, g => g.First());

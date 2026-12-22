@@ -81,7 +81,7 @@ public class CompanyTests
         Assert.Equal("LTBA", flight.Dep);
         Assert.DoesNotContain(ops.Tick(pilot, t0.AddMinutes(1), new Random(1)), l => l.Contains("took off")); // busy
 
-        // Land it (and run a day of salary).
+        // Land it. The hiring fee covers the first two days, so no salary falls due yet.
         var later = t0.AddDays(1);
         log = ops.Tick(pilot, later, new Random(2));
         Assert.Contains(log, l => l.Contains("While KilicFly was closed"));
@@ -89,7 +89,7 @@ public class CompanyTests
         Assert.True(landed.Count > 3, $"{landed.Count} flights"); // kept flying all day, not one leg
         Assert.True(hangar.Fleet(pilot).Single().ConditionPct < 100);
         var cash = db.GetPilot(pilot)!.Cash;
-        Assert.Equal(cashBefore - 1_500 + landed.Sum(l => l.Net), cash); // a day's salary, every flight's net
+        Assert.Equal(cashBefore + landed.Sum(l => l.Net), cash); // every flight's net
         var next = Assert.Single(company.Flying(pilot));
         Assert.True(CompanyRepository.FromSql(next.EndUtc) > later);      // the leg in progress lands in the future
         Assert.True(CompanyRepository.FromSql(next.StartUtc) <= later);

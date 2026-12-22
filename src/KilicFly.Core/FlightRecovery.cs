@@ -8,7 +8,8 @@ public sealed record FlightAircraft(long Id, string Registration, AircraftType T
 
 /// <summary>What <see cref="FlightTracker"/> needs to carry on after KilicFly or the sim was closed.</summary>
 public sealed record TrackerState(
-    FlightPhase Phase, FlightReport Report, Telemetry? Last, DateTime StoppedUtc, DateTime? TouchdownUtc, bool FuelWarned);
+    FlightPhase Phase, FlightReport Report, Telemetry? Last, DateTime StoppedUtc, DateTime? TouchdownUtc, bool FuelWarned,
+    bool SimRestarted = false);
 
 /// <summary>What the window shows about a flight, kept so it can be shown again after a restart.</summary>
 public sealed record FlightContext(

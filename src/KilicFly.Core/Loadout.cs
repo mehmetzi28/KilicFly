@@ -21,6 +21,9 @@ public static class Loadout
         "LEFT TIP", "RIGHT TIP", "EXTERNAL1", "EXTERNAL2",
     ];
 
+    private const double BaggageLbs = 100;
+    private const int LightAircraftLbs = 1_500; // the largest load a piston aircraft in the catalog carries is less
+
     public const double ReserveHours = 0.75; // 45 minutes, the usual VFR/IFR reserve
     public const double TaxiAndClimbHours = 0.2;
 
@@ -66,8 +69,15 @@ public static class Loadout
                 // People in the seats (bags in the hold when there is one).
                 var seatTargets = seats.Count > 0 ? seats : others;
                 var bodies = Math.Min(left, req.Pax * JobGenerator.PassengerLbs * (cargo.Count > 0 ? 0.85 : 1.0));
-                Spread(result, seatTargets, bodies);
                 left -= bodies;
+                // The copilot's seat takes one person, however many are on board. The others share the cabin.
+                if (seatTargets.Count > 1 && seatTargets.FirstOrDefault(s => Has(s.Name, CopilotWords)) is { } front)
+                {
+                    var one = Math.Min(bodies / req.Pax, bodies / seatTargets.Count);
+                    result[front.Index] = one;
+                    Spread(result, seatTargets.Where(s => s != front).ToList(), bodies - one);
+                }
+                else Spread(result, seatTargets, bodies);
                 if (left > 0) Spread(result, cargo.Count > 0 ? cargo : seatTargets, left);
                 parts.Add($"{req.Pax} passenger{(req.Pax == 1 ? "" : "s")} ({req.PayloadLbs:N0} lb) over {seatTargets.Count} seat station{(seatTargets.Count == 1 ? "" : "s")}"
                           + (cargo.Count > 0 && left > 0 ? $", bags in {string.Join(", ", cargo.Select(c => c.Name))}" : ""));
@@ -76,7 +86,15 @@ public static class Loadout
             {
                 // Cargo in the cargo stations; spill into the seats when there are none.
                 var targets = cargo.Count > 0 ? cargo : others;
-                Spread(result, targets, left);
+                // A light aircraft's baggage area holds about 100 lb: more than that so far aft makes it hard to fly,
+                // so the rest rides in the cabin.
+                if (cargo.Count > 0 && seats.Count > 0 && req.PayloadLbs <= LightAircraftLbs && left > cargo.Count * BaggageLbs)
+                {
+                    Spread(result, cargo, cargo.Count * BaggageLbs);
+                    Spread(result, seats, left - cargo.Count * BaggageLbs);
+                    targets = others;
+                }
+                else Spread(result, targets, left);
                 parts.Add($"{left:N0} lb of cargo in {string.Join(", ", targets.Select(t => t.Name))}");
             }
             text = $"Loaded {string.Join("; ", parts)}, pilot {req.PilotLbs:N0} lb.";

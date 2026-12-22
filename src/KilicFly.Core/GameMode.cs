@@ -44,5 +44,10 @@ public static class GameModes
 
     /// <summary>Costs scaled by the mode. Bonuses (negative amounts) are left as they are.</summary>
     public static IReadOnlyList<Charge> ScaleCosts(IEnumerable<Charge> charges, GameMode mode) =>
-        charges.Select(c => c.Amount > 0 ? c with { Amount = (int)Math.Round(c.Amount * mode.CostFactor) } : c).ToList();
+        charges.Select(c => c.Amount > 0 ? c with
+        {
+            Amount = (int)Math.Round(c.Amount * mode.CostFactor),
+            // The note names the full price, so say why less (or more) of it was charged.
+            Note = mode.CostFactor == 1 ? c.Note : $"{c.Note} (x{mode.CostFactor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} in {mode.Name} mode)",
+        } : c).ToList();
 }
