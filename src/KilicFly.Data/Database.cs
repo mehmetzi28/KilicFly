@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
 
     public Database(string? path = null)
     {
@@ -249,6 +249,8 @@ public sealed class Database
             // v12/v13: license hours lowered in every mode (Mehmet, 20 Dec 2026): 25/75/200/500 h -> 20/50/150/375 h.
             c.Execute("UPDATE licenses SET min_hours = CASE code WHEN 'MEP' THEN 20 WHEN 'TP' THEN 50 WHEN 'RJ' THEN 150 WHEN 'AL' THEN 375 ELSE min_hours END");
         }
+        // v14: water runways no longer count as a place to land a job.
+        if (current is >= 1 and < 14) AirportImporter.UpdateRunwayFacts(c);
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }
 
@@ -373,8 +375,9 @@ public sealed class Database
                 minLon = Math.Min(lon1, lon2) - mLon, maxLon = Math.Max(lon1, lon2) + mLon,
             })
             .Select(n => new Navaid(n.Ident, n.Name, n.Type, n.Lat, n.Lon,
-                // MSFS needs the ICAO region; the associated airport's first two letters give it.
-                n.Airport.Length == 4 && char.IsLetter(n.Airport[0]) && char.IsLetter(n.Airport[1]) ? n.Airport[..2].ToUpperInvariant() : null,
+                // MSFS needs the ICAO region; the associated airport's first two letters give it, except in the
+                // US: regions there are K1 to K7, which KJFK doesn't tell. Without one the plan uses coordinates.
+                n.Airport.Length == 4 && n.Airport[0] is not ('K' or 'k') && char.IsLetter(n.Airport[0]) && char.IsLetter(n.Airport[1]) ? n.Airport[..2].ToUpperInvariant() : null,
                 n.Usage, n.FreqKhz, n.MagVar))
             .ToList();
     }

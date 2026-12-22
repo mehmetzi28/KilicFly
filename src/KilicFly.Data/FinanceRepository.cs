@@ -26,7 +26,7 @@ public sealed class FinanceRepository(Database db)
             var r = c.QuerySingle<WeekRow>(
                 """
                 SELECT COALESCE(SUM(CASE WHEN amount > 0 AND kind NOT IN ('grant','loan','cheat') THEN amount END), 0) AS Income,
-                       COALESCE(-SUM(CASE WHEN amount < 0 THEN amount END), 0) AS Costs
+                       COALESCE(-SUM(CASE WHEN amount < 0 AND kind <> 'cheat' THEN amount END), 0) AS Costs
                 FROM transactions WHERE pilot_id = @pilotId AND t_utc >= @from AND t_utc < @to
                 """, new { pilotId, from = fromUtc.ToString(TimeFormat), to = toUtc.ToString(TimeFormat) });
             r.Week = i == 0 ? "This week" : i == 1 ? "Last week" : $"Week of {from:d MMM}";

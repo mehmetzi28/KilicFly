@@ -99,7 +99,8 @@ public class JobTests
             using var cmd = c.CreateCommand();
             foreach (var a in Candidates().Append(new JobAirport("LTBA", "Origin", Origin.Lat, Origin.Lon, "large_airport", 9_843, true)).DistinctBy(a => a.Icao))
             {
-                cmd.CommandText = $"INSERT INTO airports(ident, type, name, lat, lon, longest_rwy_ft, has_paved_rwy) VALUES ('{a.Icao}', '{a.Type}', '{a.Name}', {a.Lat}, {a.Lon}, {a.LongestRunwayFt}, {(a.Paved ? 1 : 0)})";
+                // Invariant: on a Turkish PC 40.97 would be written as 40,97 and break the SQL (and with it the launcher's update).
+                cmd.CommandText = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"INSERT INTO airports(ident, type, name, lat, lon, longest_rwy_ft, has_paved_rwy) VALUES ('{a.Icao}', '{a.Type}', '{a.Name}', {a.Lat}, {a.Lon}, {a.LongestRunwayFt}, {(a.Paved ? 1 : 0)})");
                 cmd.ExecuteNonQuery();
             }
         }

@@ -68,6 +68,9 @@ public sealed class FlightReport
     public bool Diverted { get; set; }
     public bool Crashed { get; set; }
 
+    /// <summary>True when the load reached its destination: finished there, and not by slewing or teleporting.</summary>
+    public bool Delivered(FlightPhase finalPhase) => finalPhase == FlightPhase.Completed && !Diverted && !SlewOrTeleport;
+
     public double AirMinutes => TakeoffUtc is { } t && LandingUtc is { } l ? (l - t).TotalMinutes : 0;
     public double BlockMinutes => BlockOffUtc is { } o && BlockOnUtc is { } n ? (n - o).TotalMinutes : 0;
 }

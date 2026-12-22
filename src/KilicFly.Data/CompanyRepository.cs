@@ -109,6 +109,8 @@ public sealed class CompanyRepository(Database db)
             if (!Company.CanFly(license, a.License)) return $"{a.Reg} needs a {a.License} pilot.";
             if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM ai_pilots WHERE aircraft_id = @aid AND id <> @aiId AND fired = 0", new { aid, aiId }, tx) > 0)
                 return $"{a.Reg} already has a pilot.";
+            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM flight_logs WHERE aircraft_id = @aid AND result = 'in_progress'", new { aid }, tx) > 0)
+                return $"You are flying {a.Reg} yourself: finish or cancel that flight first.";
             c.Execute("UPDATE pilots SET active_aircraft_id = NULL WHERE id = @pilotId AND active_aircraft_id = @aid", new { pilotId, aid }, tx);
         }
         c.Execute("UPDATE ai_pilots SET aircraft_id = @aircraftId, on_duty = CASE WHEN @aircraftId IS NULL THEN 0 ELSE on_duty END WHERE id = @aiId AND pilot_id = @pilotId",

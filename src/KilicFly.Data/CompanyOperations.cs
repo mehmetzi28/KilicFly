@@ -62,6 +62,7 @@ public sealed class CompanyOperations(Database db)
                 _jobs.EnsureBoard(origin, type.AsClass(), rank, Reputation.BoardSize(rep), rng, Reputation.PayMultiplier(rep) * mode.PayFactor, replaceMismatched: false);
                 var job = _jobs.Board(origin.Icao)
                     .Where(j => j.TimeLimitMin is null) // AI pilots leave deadline work to you
+                    .Where(j => j.RunwayFits(type))
                     .Where(j => HangarRules.JobProblem(type, (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) is null)
                     .OrderByDescending(j => j.Reward / Company.BlockHours(j.DistanceNm, type.CruiseKts))
                     .FirstOrDefault();
