@@ -8,7 +8,8 @@ namespace KilicFly.App.Controls;
 
 /// <summary>
 /// The job board's map: coastlines, range rings and a compass rose around the departure, the destinations on the
-/// board, and the course line to the chosen one. Click a destination to choose it. Drawn offline, without map tiles.
+/// board, and the course line to the chosen one. Click a destination to choose it, turn the wheel to zoom, drag to move.
+/// Drawn offline, without map tiles.
 /// </summary>
 public sealed class RouteMap : FrameworkElement
 {
@@ -28,6 +29,12 @@ public sealed class RouteMap : FrameworkElement
     public MapSpot? Chosen { get => (MapSpot?)GetValue(ChosenProperty); set => SetValue(ChosenProperty, value); }
     /// <summary>Runs with the ICAO code of the clicked destination.</summary>
     public ICommand? ChooseCommand { get => (ICommand?)GetValue(ChooseCommandProperty); set => SetValue(ChooseCommandProperty, value); }
+
+    private static readonly DependencyPropertyKey IsMovedKey = DependencyProperty.RegisterReadOnly(nameof(IsMoved), typeof(bool),
+        typeof(RouteMap), new PropertyMetadata(false));
+    public static readonly DependencyProperty IsMovedProperty = IsMovedKey.DependencyProperty;
+    /// <summary>True while the pilot has zoomed or moved the map away from the view that shows the whole board.</summary>
+    public bool IsMoved => (bool)GetValue(IsMovedProperty);
 
     private static Brush Fill(byte r, byte g, byte b)
     {
@@ -55,6 +62,10 @@ public sealed class RouteMap : FrameworkElement
         new((FontFamily)Application.Current.FindResource("AppFont"), FontStyles.Normal, weight, FontStretches.Normal);
 
     private RouteMapView? _view;
+    private RouteMapView? _moved; // the pilot's own view; null shows the whole board
+    private (double Lat, double Lon)? _grab; // the place under the pressed mouse button
+    private Point _pressedAt;
+    private bool _dragging;
     private RouteMapView? _landView;
     private Geometry? _land;
     private MapSpot? _over;
@@ -65,6 +76,36 @@ public sealed class RouteMap : FrameworkElement
         SizeChanged += (_, _) => InvalidateVisual();
     }
 
+    /// <summary>Zooms around the middle of the map.</summary>
+    public void Zoom(double factor) => Zoom(factor, new Point(ActualWidth / 2, ActualHeight / 2));
+
+    private void Zoom(double factor, Point at)
+    {
+        if (_view is { } v) Show(v.Zoomed(factor, at.X, at.Y));
+    }
+
+    /// <summary>Back to the view that shows the whole board.</summary>
+    public void ShowAll() => Show(null);
+
+    private void Show(RouteMapView? view)
+    {
+        _moved = view;
+        // Wheel steps and drags can come faster than the map is drawn; each one builds on the one before.
+        if (view is not null) _view = view;
+        SetValue(IsMovedKey, view is not null);
+        InvalidateVisual();
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (_moved is not { } moved) return;
+        // The pilot's view stays while they compare jobs, but not when it would hide the job just chosen or a new departure.
+        if (e.Property == OriginProperty && (e.OldValue as MapSpot)?.Icao != Origin?.Icao
+            || e.Property == ChosenProperty && Chosen is { } to && (e.OldValue as MapSpot)?.Icao != to.Icao && !moved.Shows(to))
+            ShowAll();
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
@@ -73,7 +114,7 @@ public sealed class RouteMap : FrameworkElement
         if (Origin is not { } origin || w < 50 || h < 50) return;
 
         var spots = Spots ?? [];
-        var view = _view = RouteMapView.Fit(origin, Area ?? spots, Chosen, w, h, pad: 48);
+        var view = _view = _moved?.Resized(w, h) ?? RouteMapView.Fit(origin, Area ?? spots, Chosen, w, h, pad: 48);
         if (_land is null || _landView != view) { _land = DrawLand(view); _landView = view; }
         dc.DrawGeometry(Land, Shore, _land);
         DrawRings(dc, view, origin);
@@ -130,19 +171,12 @@ public sealed class RouteMap : FrameworkElement
                 for (var turn = -360; turn <= 360; turn += 360)
                 {
                     if (ring.MaxLon + turn < v.Lon - halfW || ring.MinLon + turn > v.Lon + halfW) continue;
-                    var (x0, y0) = v.ProjectUnwrapped(ring.Lat[0], ring.Lon[0] + turn);
-                    ctx.BeginFigure(new Point(x0, y0), true, true);
-                    double lastX = x0, lastY = y0;
-                    for (var i = 1; i < ring.Lon.Length; i++)
-                    {
-                        var (x, y) = v.ProjectUnwrapped(ring.Lat[i], ring.Lon[i] + turn);
-                        if (Math.Abs(x - lastX) + Math.Abs(y - lastY) < 0.8) continue;
-                        // Land is cut along the 180th meridian; that cut is not a shore.
-                        var cut = Math.Abs(ring.Lon[i]) > 179.99f && Math.Abs(ring.Lon[i - 1]) > 179.99f;
-                        // Far outside the window, keep points in range so the drawing layer stays accurate.
-                        ctx.LineTo(new Point(Math.Clamp(x, -20_000, 20_000), Math.Clamp(y, -20_000, 20_000)), !cut, true);
-                        (lastX, lastY) = (x, y);
-                    }
+                    var points = Coastlines.Trace(ring, v, turn);
+                    if (points.Count < 3) continue;
+                    // Far outside the window, keep points in range so the drawing layer stays accurate.
+                    static Point Near(double x, double y) => new(Math.Clamp(x, -20_000, 20_000), Math.Clamp(y, -20_000, 20_000));
+                    ctx.BeginFigure(Near(points[0].X, points[0].Y), true, true);
+                    for (var i = 1; i < points.Count; i++) ctx.LineTo(Near(points[i].X, points[i].Y), points[i].Shore, true);
                 }
             }
         }
@@ -213,9 +247,45 @@ public sealed class RouteMap : FrameworkElement
     private MapSpot? Nearest(Point p) => _view is not { } v || Spots is null ? null
         : Spots.Select(s => (Spot: s, Far: (At(v, s.Lat, s.Lon) - p).Length)).Where(x => x.Far < 20).OrderBy(x => x.Far).FirstOrDefault().Spot;
 
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        var at = e.GetPosition(this);
+        Zoom(Math.Pow(1.25, e.Delta / 120.0), at);
+        if (_grab is not null) Grab(at);
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        var at = e.GetPosition(this);
+        if (e.ClickCount == 2 && Nearest(at) is null) { Zoom(2, at); return; }
+        if (_view is null || !CaptureMouse()) return;
+        Grab(at);
+        _pressedAt = at;
+        _dragging = false;
+    }
+
+    private void Grab(Point at) => _grab = _view?.PlaceAt(at.X, at.Y);
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        var over = Nearest(e.GetPosition(this));
+        var at = e.GetPosition(this);
+        if (_grab is { } place && _view is { } v)
+        {
+            // A click with a slightly unsteady hand is still a click.
+            if (!_dragging && (at - _pressedAt).Length < 5) return;
+            _dragging = true;
+            Cursor = Cursors.SizeAll;
+            _over = null;
+            Show(v.WithPlaceAt(place.Lat, place.Lon, at.X, at.Y));
+            return;
+        }
+        PointAt(at);
+    }
+
+    private void PointAt(Point at)
+    {
+        var over = Nearest(at);
         Cursor = over is null ? null : Cursors.Hand;
         if (over?.Icao == _over?.Icao) return;
         _over = over;
@@ -231,6 +301,18 @@ public sealed class RouteMap : FrameworkElement
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        if (Nearest(e.GetPosition(this)) is { } s && ChooseCommand?.CanExecute(s.Icao) == true) ChooseCommand.Execute(s.Icao);
+        if (_grab is null) return;
+        var dragged = _dragging;
+        ReleaseMouseCapture();
+        var at = e.GetPosition(this);
+        if (!dragged && Nearest(at) is { } s && ChooseCommand?.CanExecute(s.Icao) == true) ChooseCommand.Execute(s.Icao);
+        PointAt(at);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        _grab = null;
+        _dragging = false;
+        Cursor = null;
     }
 }

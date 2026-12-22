@@ -22,6 +22,39 @@ public sealed record RouteMapView(double Lat, double Lon, double PxPerDeg, doubl
     public (double X, double Y) ProjectUnwrapped(double lat, double lon) =>
         (Width / 2 + (lon - Lon) * _lonScale, Height / 2 - (lat - Lat) * PxPerDeg);
 
+    /// <summary>The place at a screen position.</summary>
+    public (double Lat, double Lon) PlaceAt(double x, double y) =>
+        (Lat + (Height / 2 - y) / PxPerDeg, WrapLon(Lon + (x - Width / 2) / _lonScale));
+
+    /// <summary>This view moved (and zoomed to <paramref name="pxPerDeg"/>) so a place sits at a screen position, as far as the map goes.</summary>
+    public RouteMapView WithPlaceAt(double lat, double lon, double x, double y, double? pxPerDeg = null)
+    {
+        // Out to the whole world, in to about 20 nm across, where the coastlines get coarse; never past the poles.
+        var farthest = Math.Max(Width / 360, Height / 170);
+        var scale = Math.Clamp(pxPerDeg ?? PxPerDeg, farthest, Math.Max(farthest, Math.Min(Width, Height) / (20.0 / 60)));
+        var room = Math.Max(0, 84 - Height / scale / 2);
+        var centre = Math.Clamp(lat + (y - Height / 2) / scale, -room, room);
+        var moved = new RouteMapView(centre, 0, scale, Width, Height);
+        return new RouteMapView(centre, WrapLon(lon - (x - Width / 2) / moved._lonScale), scale, Width, Height);
+    }
+
+    /// <summary>Zooms by a factor; what is at the given screen position stays there.</summary>
+    public RouteMapView Zoomed(double factor, double x, double y)
+    {
+        var (lat, lon) = PlaceAt(x, y);
+        return WithPlaceAt(lat, lon, x, y, PxPerDeg * factor);
+    }
+
+    /// <summary>The same centre and scale in a window of another size.</summary>
+    public RouteMapView Resized(double width, double height) => new(Lat, Lon, PxPerDeg, width, height);
+
+    /// <summary>True when a place is inside the window.</summary>
+    public bool Shows(MapSpot s)
+    {
+        var (x, y) = Project(s.Lat, s.Lon);
+        return x >= 0 && x <= Width && y >= 0 && y <= Height;
+    }
+
     /// <summary>A longitude difference as -180 to 180.</summary>
     public static double WrapLon(double d) => d - 360 * Math.Floor((d + 180) / 360);
 
