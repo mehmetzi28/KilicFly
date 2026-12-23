@@ -3,10 +3,20 @@ using System.Text.Json.Serialization;
 
 namespace KilicFly.Core;
 
-public enum StopKind { FlyPast, Drop, Search, Circle }
+public enum StopKind { FlyPast, Drop, Search, Circle, Land }
 
 /// <summary>One thing to do on a mission, at a place.</summary>
-public sealed record MissionStop(StopKind Kind, string Name, double Lat, double Lon);
+public sealed record MissionStop(StopKind Kind, string Name, double Lat, double Lon)
+{
+    /// <summary>A strip to land at: its longest runway and whether that is paved.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int RunwayFt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Paved { get; init; }
+
+    [JsonIgnore]
+    public string Runway => $"{RunwayFt:N0} ft{(Paved ? "" : ", unpaved")}";
+}
 
 /// <summary>A stop that was done: how well (0 to 1, which sets its share of the pay) and a line that says so.</summary>
 public sealed record StopResult(int Index, double Quality, string Note);
@@ -18,8 +28,8 @@ public sealed record MissionSketch(IReadOnlyList<MapSpot> Stops, MapSpot? Area, 
 }
 
 /// <summary>
-/// A job that is done in the air and ends where it began: a sightseeing tour, a skydiving drop or a search and rescue.
-/// A tour's stops can be flown in any order; the others are done one after the other.
+/// A job that ends where it began: a sightseeing tour, a skydiving drop, a search and rescue, or a supply run to bush strips.
+/// The stops of a tour or a supply run can be flown in any order; the others are done one after the other.
 /// </summary>
 public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
 {
@@ -29,6 +39,9 @@ public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
     public const double DropNearNm = 0.25, DropFarNm = 0.6, JumpRunNm = 3.0, JumpRunSeconds = 10;
     public const double SeenNm = 1.0, CircleNm = 1.2, CircleSeconds = 150; // longer than it takes to fly straight through
     public const int SearchHighFt = 2_500, CircleHighFt = 3_000;
+
+    /// <summary>Supply run: how close to a strip's position the aircraft has to stand, for how long, and the landing rates for full and for the least pay.</summary>
+    public const double StripNm = 1.5, UnloadSeconds = 60, SoftFpm = 300, HardFpm = 700;
 
     /// <summary>What a stop done at the very edge of what counts is worth.</summary>
     public const double WorstQuality = 0.6;
@@ -55,7 +68,16 @@ public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
     {
         JobKind.Skydiving => $"Drop everyone over the zone from {DropAglFt:N0} ft above ground or higher, at {DropMaxKts} kt or less",
         JobKind.Rescue => $"Search below {SearchHighFt:N0} ft above ground, then circle for {CircleSeconds / 60:0.#} minutes",
+        JobKind.Supply => $"Land {(Stops.Count == 1 ? "there" : "at each strip")} and stand still for {UnloadSeconds:0} seconds. {(Stops.Count == 1 ? "Runway" : "Shortest runway")}: {Stops.MinBy(s => s.RunwayFt)!.Runway}",
         _ => $"Pass each sight within {SightNearNm:0} nm, {SightLowFt:N0} to {SightHighFt:N0} ft above ground",
+    };
+
+    /// <summary>What is still on board after the finished stops, 0 to 1, or null when these stops don't change the load.</summary>
+    public double? LoadLeft(int stopsDone) => Kind switch
+    {
+        JobKind.Skydiving => 0,
+        JobKind.Supply => 1 - (double)Math.Min(stopsDone, Stops.Count) / Stops.Count,
+        _ => null,
     };
 
     /// <summary>The points for a flight plan. A search gives only the middle of its area away.</summary>
@@ -76,7 +98,7 @@ public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
     public static double PayShare(FlightReport r, ScoringRules rules) => r.StopsTotal == 0 ? 1
         : r.StopsDone.Sum(s => 1 - (1 - s.Quality) * Math.Clamp(rules.PenaltyFactor, 0, 1)) / r.StopsTotal;
 
-    public static bool IsMission(JobKind kind) => kind is JobKind.Sightseeing or JobKind.Skydiving or JobKind.Rescue;
+    public static bool IsMission(JobKind kind) => kind is JobKind.Sightseeing or JobKind.Skydiving or JobKind.Rescue or JobKind.Supply;
 
     private static readonly string[] Winds = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
 
@@ -100,7 +122,8 @@ public sealed class MissionTracker(Mission mission, FlightReport report)
     public IReadOnlyList<StopResult> Update(in Telemetry t, TimeSpan dt)
     {
         var done = new List<StopResult>();
-        if (Complete) return done;
+        if (mission.Kind == JobKind.Supply) report.StopSeconds = 0; // unloading starts again after every takeoff
+        if (Complete || mission.Kind == JobKind.Supply) return done;
         if (mission.Kind == JobKind.Sightseeing)
         {
             for (var i = 0; i < mission.Stops.Count; i++)
@@ -129,6 +152,34 @@ public sealed class MissionTracker(Mission mission, FlightReport report)
         _passes.Clear();
         report.StopsDone.AddRange(done);
         return done;
+    }
+
+    /// <summary>The strip of a supply run the aircraft is on, or -1. Done ones count too.</summary>
+    private int Strip(in Telemetry t)
+    {
+        if (mission.Kind != JobKind.Supply || !t.OnGround) return -1;
+        for (var i = 0; i < mission.Stops.Count; i++)
+            if (Distance(mission.Stops[i], t) <= Mission.StripNm) return i;
+        return -1;
+    }
+
+    /// <summary>On a strip of a supply run, parking is a stop on the way, not the end of the flight.</summary>
+    public bool OnTheWay(in Telemetry t) => Strip(t) >= 0;
+
+    /// <summary>Feed it every sample on the ground after a landing. Returns the strip whose load has just come off.</summary>
+    public IReadOnlyList<StopResult> Ground(in Telemetry t, TimeSpan dt, bool still)
+    {
+        var i = Strip(t);
+        if (i < 0 || IsDone(i) || !still) return [];
+        report.StopSeconds += dt.TotalSeconds;
+        if (report.StopSeconds < Mission.UnloadSeconds) return [];
+        report.StopSeconds = 0;
+        var name = mission.Stops[i].Name;
+        var fpm = Math.Abs(report.LandingVsFpm ?? 0);
+        var r = new StopResult(i, Math.Round(Quality(fpm, Mission.SoftFpm, Mission.HardFpm), 2),
+            fpm > Mission.SoftFpm ? $"{name}: unloaded after a hard landing at {-fpm:0} fpm" : $"{name}: unloaded, everything in one piece");
+        report.StopsDone.Add(r);
+        return [r];
     }
 
     private static double Distance(MissionStop s, in Telemetry t) => Geo.DistanceNm(t.Lat, t.Lon, s.Lat, s.Lon);
@@ -208,6 +259,14 @@ public sealed class MissionTracker(Mission mission, FlightReport report)
     {
         if (Complete) return null;
         var (lat, lon) = (t.Lat, t.Lon);
+        if (mission.Kind == JobKind.Supply)
+        {
+            if (Strip(t) is var here and >= 0 && !IsDone(here))
+                return $"{mission.Stops[here].Name}: stand still while they unload, {Math.Ceiling(Mission.UnloadSeconds - report.StopSeconds):0} seconds left.";
+            var strips = Enumerable.Range(0, mission.Stops.Count).Where(i => !IsDone(i)).Select(i => mission.Stops[i])
+                .OrderBy(s => Geo.DistanceNm(lat, lon, s.Lat, s.Lon)).ToList();
+            return $"{(t.OnGround ? "Take off for " : "Land at ")}{strips[0].Name}: {To(t, strips[0].Lat, strips[0].Lon)}, runway {strips[0].Runway}. {strips.Count} of {mission.Stops.Count} to go.";
+        }
         if (mission.Kind == JobKind.Sightseeing)
         {
             var left = Enumerable.Range(0, mission.Stops.Count).Where(i => !IsDone(i)).Select(i => mission.Stops[i])
@@ -253,7 +312,7 @@ public sealed class MissionTracker(Mission mission, FlightReport report)
 /// <summary>Makes mission offers at an airport, for small and medium aircraft (single, twin and turboprop).</summary>
 public static class MissionGenerator
 {
-    public static readonly IReadOnlyList<JobKind> Kinds = [JobKind.Sightseeing, JobKind.Skydiving, JobKind.Rescue];
+    public static readonly IReadOnlyList<JobKind> Kinds = [JobKind.Sightseeing, JobKind.Skydiving, JobKind.Rescue, JobKind.Supply];
 
     /// <summary>Search and rescue opens at this rank.</summary>
     public const int RescueRank = 2;
@@ -261,6 +320,8 @@ public static class MissionGenerator
     private const int TourLookMinutes = 10; // slowing down and turning around the sights
     private const double MinSightNm = 5, SightsApartNm = 3;
     private const double AreaNm = 6;
+    private const double MinStripNm = 10, StripsApartNm = 8, RemoteNm = 15;
+    private const int StripMinutes = 8; // the circuit, the ground time and the climb out again
     private static readonly string[] OnLand = ["Missing hikers", "A missing light aircraft", "Lost mountain bikers", "A missing hang glider pilot"];
     private static readonly string[] AtSea = ["A missing fishing boat", "A sailing boat in distress", "Missing kayakers", "A missing motorboat"];
 
@@ -285,6 +346,7 @@ public static class MissionGenerator
         {
             JobKind.Sightseeing => Tour(origin, nearby, ac, lim, rank, rng, nowUtc, payMultiplier),
             JobKind.Skydiving => Skydive(origin, elevationFt, ac, lim, rank, rng, nowUtc, payMultiplier),
+            JobKind.Supply => Supply(origin, nearby, ac, lim, rank, rng, nowUtc, payMultiplier),
             JobKind.Rescue when rank >= RescueRank => Rescue(origin, ac, lim, rank, rng, nowUtc, payMultiplier),
             _ => null,
         };
@@ -326,7 +388,7 @@ public static class MissionGenerator
         while (true)
         {
             if (chosen.Count < 2) return null;
-            (stops, nm) = Loop(origin, chosen);
+            (stops, nm) = Loop(origin, chosen.Select(s => new MissionStop(StopKind.FlyPast, s.Name, s.Lat, s.Lon)));
             if (nm <= ac.RangeNm * 0.6) break;
             chosen.RemoveAt(chosen.Count - 1);
         }
@@ -338,10 +400,10 @@ public static class MissionGenerator
             $"{(pax == 1 ? "1 passenger" : $"{pax} passengers")} to {string.Join(", ", names.SkipLast(1))} and {names[^1]}", ac, rank, rng, nowUtc, pay);
     }
 
-    /// <summary>A round trip that always goes on to the nearest sight left.</summary>
-    private static (List<MissionStop> Stops, double Nm) Loop(AirportRef origin, IEnumerable<Landmark> sights)
+    /// <summary>A round trip that always goes on to the nearest place left.</summary>
+    private static (List<MissionStop> Stops, double Nm) Loop(AirportRef origin, IEnumerable<MissionStop> places)
     {
-        var left = sights.ToList();
+        var left = places.ToList();
         var stops = new List<MissionStop>();
         double lat = origin.Lat, lon = origin.Lon, nm = 0;
         while (left.Count > 0)
@@ -350,9 +412,62 @@ public static class MissionGenerator
             left.Remove(next);
             nm += Geo.DistanceNm(lat, lon, next.Lat, next.Lon);
             (lat, lon) = (next.Lat, next.Lon);
-            stops.Add(new(StopKind.FlyPast, next.Name, lat, lon));
+            stops.Add(next);
         }
         return (stops, nm + Geo.DistanceNm(lat, lon, origin.Lat, origin.Lon));
+    }
+
+    /// <summary>
+    /// Whether an aircraft can use the strips of a supply run. Another aircraft with the same license may need longer or paved ones.
+    /// </summary>
+    public static bool StripsFit(Mission m, AircraftClass ac) =>
+        m.Stops.Where(s => s.Kind == StopKind.Land).All(s => s.RunwayFt >= ac.MinRunwayFt && (s.Paved || ac.UnpavedOk));
+
+    private static JobOffer? Supply(AirportRef origin, IReadOnlyList<JobAirport> nearby, AircraftClass ac, Limits lim, int rank, Random rng, DateTime nowUtc, double pay)
+    {
+        var big = nearby.Where(a => a.Type is "medium_airport" or "large_airport").ToList();
+        // Short for this aircraft: a strip a light single finds long is short for a big turboprop.
+        var shortFt = Math.Max(2_600, ac.MinRunwayFt * 1.4);
+        var strips = nearby
+            .Where(a => a.Type == "small_airport" && !a.Icao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase)
+                && a.LongestRunwayFt >= ac.MinRunwayFt && a.LongestRunwayFt <= Math.Max(4_500, ac.MinRunwayFt * 1.8) && (a.Paved || ac.UnpavedOk))
+            .Select(a => (a, nm: Geo.DistanceNm(origin.Lat, origin.Lon, a.Lat, a.Lon)))
+            .Where(x => x.nm >= MinStripNm && x.nm <= lim.MaxLegNm * 1.5)
+            // Unpaved strips far from any bigger airport come first, with enough luck in it that the runs keep changing.
+            .OrderByDescending(x => rng.NextDouble() + (x.a.Paved ? 0 : 0.5)
+                + (big.Any(b => Geo.DistanceNm(b.Lat, b.Lon, x.a.Lat, x.a.Lon) < RemoteNm) ? 0 : 0.7) - (x.nm > lim.MaxLegNm ? 0.6 : 0))
+            .Select(x => x.a).ToList();
+        // Where really short strips are rare, small airfields with a longer runway help out.
+        if (strips.Count(a => a.LongestRunwayFt <= shortFt) >= 3) strips.RemoveAll(a => a.LongestRunwayFt > shortFt);
+        if (strips.Count == 0) return null;
+
+        var want = rng.Next(1, 4);
+        // The later strips lie around the first, so that the run is a round trip and not a zigzag past home.
+        var chosen = new List<JobAirport> { strips[0] };
+        foreach (var s in strips.Skip(1))
+        {
+            if (chosen.Count == want) break;
+            if (Geo.DistanceNm(strips[0].Lat, strips[0].Lon, s.Lat, s.Lon) > lim.MaxLegNm) continue;
+            if (chosen.All(c => Geo.DistanceNm(c.Lat, c.Lon, s.Lat, s.Lon) >= StripsApartNm)) chosen.Add(s);
+        }
+
+        List<MissionStop> stops;
+        double nm;
+        while (true)
+        {
+            (stops, nm) = Loop(origin, chosen.Select(s => new MissionStop(StopKind.Land, AirportNames.Short(s.Name.Split(',')[0]), s.Lat, s.Lon)
+                { RunwayFt = s.LongestRunwayFt!.Value, Paved = s.Paved }));
+            nm += stops.Count * StripMinutes / 60.0 * ac.CruiseKts;
+            if (nm <= ac.RangeNm * 0.6) break;
+            if (chosen.Count == 1) return null;
+            chosen.RemoveAt(chosen.Count - 1);
+        }
+
+        var payload = (int)(ac.MaxPayloadLbs * (0.4 + 0.4 * rng.NextDouble()) / 10) * 10;
+        var names = stops.Select(s => s.Name).ToList();
+        var to = names.Count == 1 ? names[0] : $"{string.Join(", ", names.SkipLast(1))} and {names[^1]}";
+        return Offer(new Mission(JobKind.Supply, stops), origin, nm, 0, (double)payload / ac.MaxPayloadLbs,
+            $"{JobGenerator.BushItems[rng.Next(JobGenerator.BushItems.Length)]} to {to}", ac, rank, rng, nowUtc, pay, payload);
     }
 
     private static JobOffer? Skydive(AirportRef origin, int elevationFt, AircraftClass ac, Limits lim, int rank, Random rng, DateTime nowUtc, double pay)
@@ -395,7 +510,7 @@ public static class MissionGenerator
             $"{what}, {Mission.Way(far, bearing)}", ac, rank, rng, nowUtc, pay);
     }
 
-    private static JobOffer Offer(Mission m, AirportRef origin, double nm, int pax, double load, string what, AircraftClass ac, int rank, Random rng, DateTime nowUtc, double pay) =>
-        new(m.Kind, origin.Icao, origin.Icao, Math.Round(nm, 1), pax * JobGenerator.PassengerLbs, pax, what,
+    private static JobOffer Offer(Mission m, AirportRef origin, double nm, int pax, double load, string what, AircraftClass ac, int rank, Random rng, DateTime nowUtc, double pay, int cargoLbs = 0) =>
+        new(m.Kind, origin.Icao, origin.Icao, Math.Round(nm, 1), pax * JobGenerator.PassengerLbs + cargoLbs, pax, what,
             JobGenerator.Reward(m.Kind, nm, load, ac, rank, pay), JobGenerator.Xp(m.Kind, nm), null, nowUtc.AddHours(4 + rng.Next(21)), ac.License) { Mission = m };
 }

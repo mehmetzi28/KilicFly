@@ -42,7 +42,8 @@ public sealed class CareerRepository(Database db)
             Airports: passport.Count, Countries: passport.Select(p => p.Country).Where(x => x.Length > 0).Distinct().Count(),
             ButterLandings: (int)f.Butter, GreatScores: (int)f.Great, OwnedAircraft: (int)owned, HasCompany: company,
             Rank: Ranks.For((int)xp).Number, GoalsDone: (int)goals,
-            Tours: kinds.GetValueOrDefault("sightseeing"), Skydives: kinds.GetValueOrDefault("skydiving"), Rescues: kinds.GetValueOrDefault("rescue"));
+            Tours: kinds.GetValueOrDefault("sightseeing"), Skydives: kinds.GetValueOrDefault("skydiving"), Rescues: kinds.GetValueOrDefault("rescue"),
+            Supplies: kinds.GetValueOrDefault("supply"));
     }
 
     public IReadOnlyDictionary<string, string> Unlocked(long pilotId)

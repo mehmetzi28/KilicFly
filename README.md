@@ -66,6 +66,9 @@ For single, twin and turboprop aircraft, the board also has missions that end wh
 - **Skydiving**: climb to the jump height, slow down and fly straight over the drop zone.
 - **Search and rescue** (from Private Pilot): search the circled area below 2,500 ft with the help of the emergency
   beacon's signal, then circle over the place for two and a half minutes.
+- **Bush supply run**: take supplies to one to three short strips, unpaved ones first if the aircraft can use them. Land
+  at each, in any order, and stand still for a minute (the engine may keep running). A strip pays in full for a landing at
+  300 fpm or softer. Then fly home. Strips come from OurAirports, so a small one can look different in the sim.
 
 Precise flying earns full pay, sloppier flying down to 60 % of a part's share, and Casual mode takes half as much off.
 The sights come from Wikidata (CC0, `Landmarks.cs`) and from towns with a small airfield.

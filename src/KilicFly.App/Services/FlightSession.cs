@@ -201,9 +201,9 @@ public sealed class FlightSession : IDisposable
         };
         tracker.StopDone += s =>
         {
-            // The skydivers are gone, and so is their weight.
-            if (_plan?.Mission?.Stops[s.Index].Kind == StopKind.Drop && _context.Loadout is { } load)
-                _sim.ApplyLoadout(load with { PayloadLbs = 0, Pax = 0, FuelLbs = null });
+            // The skydivers or the supplies for this strip are gone, and so is their weight.
+            if (_plan?.Mission?.LoadLeft(tracker.Report.StopsDone.Count) is { } left && _context.Loadout is { } load)
+                _sim.ApplyLoadout(load with { PayloadLbs = (int)Math.Round(load.PayloadLbs * left), Pax = left > 0 ? load.Pax : 0, FuelLbs = null });
             StopDone?.Invoke(s);
         };
         tracker.TrackPoint += t => _logbook.AddTrackPoint(flightId, t);

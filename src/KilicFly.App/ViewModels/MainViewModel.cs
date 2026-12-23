@@ -265,7 +265,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var limit = JobBundles.TimeLimit(items);
         var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + payloadLbs / 10, 60, 120));
         var plan = new FlightPlan(dep!, arr!, payloadLbs + PilotAllowanceLbs, boarding,
-            first.JobKind == JobKind.Skydiving ? TimeSpan.FromSeconds(15) : boarding, // nobody is left to get out
+            first.JobKind is JobKind.Skydiving or JobKind.Supply ? TimeSpan.FromSeconds(15) : boarding, // it comes back empty
             DeadlineUtc: limit is { } m ? DateTime.UtcNow.AddMinutes(m * _mode.DeadlineFactor) : null,
             DepartureRunways: _db.Runways(dep!.Icao), Mission: first.Mission);
 

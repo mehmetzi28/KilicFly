@@ -114,7 +114,7 @@ public class JobTests
         Assert.Equal(added, board.Count);
         Assert.All(board, j => Assert.False(string.IsNullOrEmpty(j.ArrName)));
         Assert.All(board, j => Assert.True(j.ArrLat != 0 && j.ArrLon != 0)); // for the map
-        Assert.All(board, j => Assert.EndsWith("h", j.ExpiresText));
+        Assert.All(board, j => Assert.Matches(" (h|min)$", j.ExpiresText)); // an urgent job can be open for just under an hour
 
         var pilot = db.EnsurePilot("Test", "LTBA");
         var job = board[0];

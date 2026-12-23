@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using KilicFly.Core;
 
 namespace KilicFly.Data;
@@ -6,11 +5,11 @@ namespace KilicFly.Data;
 public enum JobSort { BestPay, Nearest, ExpiringSoon }
 
 /// <summary>Which jobs the board lists and in what order, and how it words them.</summary>
-public static partial class JobBoardView
+public static class JobBoardView
 {
     /// <summary>
     /// The jobs of one kind (null for all) in the chosen order. Jobs to <paramref name="wanted"/>, the airport the
-    /// pilot asked for, come first. <paramref name="missions"/> leaves only tours, skydiving and rescues.
+    /// pilot asked for, come first. <paramref name="missions"/> leaves only the missions.
     /// </summary>
     public static IReadOnlyList<JobRow> Arrange(IEnumerable<JobRow> jobs, JobKind? kind, JobSort sort, string wanted = "",
         bool missions = false)
@@ -25,15 +24,8 @@ public static partial class JobBoardView
         }).ToList();
     }
 
-    [GeneratedRegex(@"\s+(International\s+)?(Airport|Airfield|Aerodrome|Air Field|Airstrip)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex AirportSuffix();
-
     /// <summary>"Antalya International Airport" as "Antalya".</summary>
-    public static string ShortAirportName(string name)
-    {
-        var s = AirportSuffix().Replace(name.Trim(), "").Trim();
-        return s.Length > 0 ? s : name.Trim();
-    }
+    public static string ShortAirportName(string name) => AirportNames.Short(name);
 
     /// <summary>Minutes as "2 h 31 min", "2 h" or "45 min".</summary>
     public static string Duration(double minutes)
@@ -61,6 +53,7 @@ public static partial class JobBoardView
         {
             JobKind.Skydiving => $"{pax} skydivers",
             JobKind.Rescue => pax > 0 ? "1 observer" : "",
+            JobKind.Supply => "Supplies",
             _ => Passengers(pax),
         });
         else if (jobs.Count == 1) parts.Add(ReadableDescription(jobs[0].Description));

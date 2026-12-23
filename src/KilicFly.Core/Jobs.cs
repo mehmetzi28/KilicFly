@@ -1,6 +1,6 @@
 namespace KilicFly.Core;
 
-public enum JobKind { Cargo, Charter, Bush, Medical, Sightseeing, Skydiving, Rescue }
+public enum JobKind { Cargo, Charter, Bush, Medical, Sightseeing, Skydiving, Rescue, Supply }
 
 /// <summary>
 /// What a license lets you fly, as one representative aircraft class. Used to size jobs until the
@@ -53,7 +53,7 @@ public sealed record JobOffer(
 public static class JobGenerator
 {
     private static readonly string[] CargoItems = ["Machine parts", "Mail", "Electronics", "Fresh produce", "Spare parts", "Textiles", "Documents"];
-    private static readonly string[] BushItems = ["Camp supplies", "Fuel drums", "Survey equipment", "Food supplies", "Building materials"];
+    internal static readonly string[] BushItems = ["Camp supplies", "Fuel drums", "Survey equipment", "Food supplies", "Building materials"];
     private static readonly string[] MedicalItems = ["Patient transfer", "Organ transport", "Blood supplies", "Medical team"];
 
     public const int PassengerLbs = 190; // passenger plus bags
@@ -214,6 +214,7 @@ public static class JobGenerator
         JobKind.Sightseeing => 1.3,
         JobKind.Skydiving => 1.4,
         JobKind.Rescue => 1.8,
+        JobKind.Supply => 1.7,
         _ => 1.0,
     };
 

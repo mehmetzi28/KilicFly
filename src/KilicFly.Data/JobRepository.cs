@@ -61,6 +61,9 @@ public sealed class JobRepository(Database db)
             DELETE FROM jobs WHERE dep_icao = @icao AND status = 'available'
               AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range OR (mission IS NULL AND NOT {UsableRunway}))
             """, fit);
+        if (replaceMismatched)
+            foreach (var (id, json) in c.Query<(long, string)>("SELECT id, mission FROM jobs WHERE dep_icao = @icao AND status = 'available' AND kind = 'supply'", new { icao = origin.Icao }).ToList())
+                if (Mission.FromJson(json) is not { } run || !MissionGenerator.StripsFit(run, ac)) c.Execute("DELETE FROM jobs WHERE id = @id", new { id });
         long have;
         if (replaceMismatched)
             have = c.ExecuteScalar<long>(
@@ -285,7 +288,7 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
 
     public string? MissionJson { get; set; }
     private Mission? _mission;
-    /// <summary>What to do in the air on a tour, skydiving drop or rescue; null for other jobs.</summary>
+    /// <summary>What to do in the air on a mission; null for other jobs.</summary>
     public Mission? Mission => _mission ??= Mission.FromJson(MissionJson);
     public bool IsMission => Mission.IsMission(JobKind);
 
@@ -303,6 +306,7 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
         JobKind.Sightseeing => "Sightseeing tour",
         JobKind.Skydiving => "Skydiving",
         JobKind.Rescue => "Search and rescue",
+        JobKind.Supply => "Bush supply run",
         _ => "Cargo",
     };
     /// <summary>Destination weather and its extra pay (set by the app after a METAR fetch).</summary>
