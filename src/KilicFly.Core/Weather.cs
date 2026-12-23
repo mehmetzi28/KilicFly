@@ -150,26 +150,34 @@ public static partial class Metars
         _ => 33,
     };
 
-    /// <summary>The runway end with the least crosswind (gusts count), with its head and cross components.</summary>
-    public static (string Runway, int CrossKt, int HeadKt)? BestRunway(Metar m, IReadOnlyList<RunwayRef> runways)
+    /// <summary>
+    /// The runway end facing the wind with the least crosswind (gusts count), with its head and cross components.
+    /// Runways shorter than the aircraft needs are left out unless there is nothing else, and where the
+    /// crosswind is about the same the longest runway wins.
+    /// </summary>
+    public static (string Runway, int CrossKt, int HeadKt)? BestRunway(Metar m, IReadOnlyList<RunwayRef> runways, int minLengthFt = 0)
     {
-        if (runways.Count == 0 || m.WindDir is not { } dir) return null;
+        if (m.WindDir is not { } dir) return null;
         var speed = m.StrongestWind;
-        (string, int, int)? best = null;
+        var ends = new List<(string Name, int Cross, int Head, double LengthFt)>();
         foreach (var rw in runways)
         {
             var hdg = Geo.BearingDeg(rw.LeLat, rw.LeLon, rw.HeLat, rw.HeLon);
+            var length = Geo.DistanceNm(rw.LeLat, rw.LeLon, rw.HeLat, rw.HeLon) * 6076;
             var names = rw.Name.Split('/');
-            foreach (var (name, heading) in new[] { (names[0], hdg), (names.Length > 1 ? names[1] : names[0], (hdg + 180) % 360) })
+            foreach (var (name, heading) in new[] { (names[0], hdg), (names[^1], (hdg + 180) % 360) })
             {
                 var angle = (dir - heading) * Math.PI / 180;
-                var cross = (int)Math.Round(Math.Abs(Math.Sin(angle) * speed));
                 var head = (int)Math.Round(Math.Cos(angle) * speed);
-                if (best is null || cross < best.Value.Item2 || (cross == best.Value.Item2 && head > best.Value.Item3))
-                    best = (name.Trim(), cross, head);
+                if (head >= 0 && !string.IsNullOrWhiteSpace(name))
+                    ends.Add((name.Trim(), (int)Math.Round(Math.Abs(Math.Sin(angle) * speed)), head, length));
             }
         }
-        return best;
+        if (ends.Any(e => e.LengthFt >= minLengthFt)) ends.RemoveAll(e => e.LengthFt < minLengthFt);
+        if (ends.Count == 0) return null;
+        var least = ends.Min(e => e.Cross);
+        var best = ends.Where(e => e.Cross <= least + 2).OrderByDescending(e => e.LengthFt).ThenByDescending(e => e.Head).First();
+        return (best.Name, best.Cross, best.Head);
     }
 
     public static string DescribeWeather(string code)

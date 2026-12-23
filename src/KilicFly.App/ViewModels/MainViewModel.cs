@@ -686,7 +686,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             if (_weather.CachedMetar(icao) is not { } m) continue;
             if (m.Thunder) yield return $"Thunderstorms at {icao}.";
             if (m.Category == FlightCategory.LIFR) yield return $"{icao} is below normal minimums (LIFR): {m.Decoded}.";
-            if (type is not null && Metars.BestRunway(m, _db.Runways(icao)) is { } rw && rw.CrossKt > Metars.CrosswindLimitKt(type.License))
+            if (type is not null && Metars.BestRunway(m, _db.Runways(icao), type.MinRunwayFt) is { } rw && rw.CrossKt > Metars.CrosswindLimitKt(type.License))
                 yield return $"Crosswind {rw.CrossKt} kt on the best runway at {icao} ({rw.Runway}), above the {Metars.CrosswindLimitKt(type.License)} kt a {type.Name} handles well.";
         }
     }
@@ -702,7 +702,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 lines.Add($"  {(m.Raw.StartsWith("METAR") || m.Raw.StartsWith("SPECI") ? "" : "METAR ")}{m.Raw}");
                 lines.Add($"  {m.Decoded}");
-                if (Metars.BestRunway(m, _db.Runways(icao)) is { } rw)
+                if (Metars.BestRunway(m, _db.Runways(icao), type?.MinRunwayFt ?? 0) is { } rw)
                     lines.Add($"  Best runway {rw.Runway}: {(rw.HeadKt >= 0 ? $"headwind {rw.HeadKt}" : $"tailwind {-rw.HeadKt}")} kt, crosswind {rw.CrossKt} kt" +
                               (type is null ? "" : $" (your {type.IcaoType} limit {Metars.CrosswindLimitKt(type.License)} kt)"));
             }
@@ -959,7 +959,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (dep is null || arr is null) { AddLog($"Unknown airport: {(dep is null ? depIcao : arrIcao)}"); return; }
 
         var type = _activeAircraft?.ToType();
-        var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon), mission);
+        var depStations = _db.WeatherStationsNear(dep.Lat, dep.Lon).Prepend(dep.Icao).ToList();
+        var arrStations = _db.WeatherStationsNear(arr.Lat, arr.Lon).Prepend(arr.Icao).ToList();
+        var online = await _weather.RefreshAsync(depStations.Concat(arrStations));
+        if (!online) AddLog("Couldn't get the current wind (no internet?), so the plan's runways follow the route instead.");
+        var depWeather = online ? _weather.NearestMetar(depStations) : null;
+        var arrWeather = online ? _weather.NearestMetar(arrStations) : null;
+        var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon), mission, depWeather, arrWeather);
         string path;
         try
         {
@@ -975,6 +981,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MapView.ShowPlan(plan.Waypoints.Select(w => (new MapPoint(w.Lat, w.Lon), w.Ident)).ToList());
         MapTitle = $"Plan: {plan.Summary}";
         AddLog($"Flight plan{(type is null ? "" : $" for the {type.Name}")}: {plan.Summary}.");
+        foreach (var note in plan.Notes) AddLog(note);
         if (mission is null && plan.RouteType == "Direct" && plan.DirectNm >= 40 && _db.NavaidCount() == 0)
             AddLog("Direct route: put OurAirports navaids.csv next to airports.csv and restart to get VOR waypoints.");
 
