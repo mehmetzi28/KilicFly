@@ -97,7 +97,7 @@ public static class Loadout
                 else Spread(result, targets, left);
                 parts.Add($"{left:N0} lb of cargo in {string.Join(", ", targets.Select(t => t.Name))}");
             }
-            text = $"Loaded {string.Join("; ", parts)}, pilot {req.PilotLbs:N0} lb.";
+            text = req.PayloadLbs <= 0 ? $"Only the pilot is on board now, {req.PilotLbs:N0} lb." : $"Loaded {string.Join("; ", parts)}, pilot {req.PilotLbs:N0} lb.";
         }
 
         double? fraction = null;
