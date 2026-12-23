@@ -51,6 +51,8 @@ public sealed class FlightReport
     /// <summary>True when the sim reported no fuel burn at all: unlimited fuel, or a SimVar the aircraft does not drive.</summary>
     public bool FuelNotTracked => AirMinutes > 2 && FuelUsedLbs < 0.1;
     public double PayloadAtBlockOffLbs { get; set; }
+    /// <summary>KilicFly loaded the job, but the sim or the aircraft threw the load out again. Not the pilot's fault, so it costs no points.</summary>
+    public bool LoadResetBySim { get; set; }
     public double DistanceFlownNm { get; set; }
 
     public double? LandingVsFpm { get; set; }       // negative = descending; from the last airborne sample
