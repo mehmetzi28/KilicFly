@@ -38,6 +38,7 @@ public sealed class Database
         var current = c.ExecuteScalar<long?>(
             "SELECT version FROM schema_version LIMIT 1") ?? 0;
         if (current < SchemaVersion) Migrate(c, current);
+        AirlineJobs.CreateTable(c);
         SyncCatalog(c);
     }
 
@@ -278,14 +279,6 @@ public sealed class Database
         return c.QueryFirstOrDefault<AirportRef>(
             "SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports WHERE ident = @icao COLLATE NOCASE",
             new { icao = IcaoCode.Clean(icao) });
-    }
-
-    /// <summary>Many airports at once, by exact code: position and name. Codes that aren't known are left out.</summary>
-    public IReadOnlyDictionary<string, (AirportRef Airport, string Name)> FindAirports(IReadOnlyCollection<string> icaos)
-    {
-        using var c = Open();
-        return c.Query<AirportRow>("SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon FROM airports WHERE ident IN @icaos", new { icaos })
-            .ToDictionary(a => a.Icao, a => (new AirportRef(a.Icao, a.Lat, a.Lon), a.Name));
     }
 
     /// <summary>Open runways that have both threshold coordinates (many small fields have none).</summary>

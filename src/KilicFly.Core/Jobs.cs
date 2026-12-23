@@ -100,7 +100,7 @@ public static class JobGenerator
     }
 
     private static JobOffer MakeOffer(JobKind kind, AirportRef origin, JobAirport dest, double nm, AircraftClass ac, int rank,
-        Random rng, DateTime nowUtc, double payMultiplier)
+        Random rng, DateTime nowUtc, double payMultiplier, bool specials = true)
     {
         int payload, pax = 0;
         string desc;
@@ -131,7 +131,7 @@ public static class JobGenerator
         }
 
         // Specials: an urgent shipment (1.5x, time limit) or a VIP charter (2x, time limit).
-        var special = rng.NextDouble();
+        var special = specials ? rng.NextDouble() : 1;
         var urgent = kind == JobKind.Cargo && special < 0.12;
         var vip = kind == JobKind.Charter && special < 0.10;
         if (urgent) desc = $"URGENT {desc}";
@@ -167,6 +167,13 @@ public static class JobGenerator
             .Select(i => MakeOffer(kinds[i % kinds.Count], origin, dest, nm, ac, rank, rng, nowUtc, payMultiplier))
             .ToList();
     }
+
+    /// <summary>
+    /// A real airline flight as a job: passengers, or cargo for a cargo airline, as much as your aircraft takes. It pays what
+    /// any such job over that distance pays. Check <see cref="DestinationProblem"/> first.
+    /// </summary>
+    public static JobOffer AirlineOffer(AirportRef origin, JobAirport dest, AircraftClass ac, bool cargo, int rank, Random rng, DateTime nowUtc, double payMultiplier = 1) =>
+        MakeOffer(cargo ? JobKind.Cargo : JobKind.Charter, origin, dest, Geo.DistanceNm(origin.Lat, origin.Lon, dest.Lat, dest.Lon), ac, rank, rng, nowUtc, payMultiplier, specials: false);
 
     public const double MinRequestNm = 10;
 

@@ -15,6 +15,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Database _db = new();
     private readonly FlightLogRepository _logbook;
     private readonly JobRepository _jobs;
+    private readonly AirlineJobs _airlineJobs;
     private readonly HangarRepository _hangar;
     private FleetRow? _activeAircraft;
     private List<long> _activeJobIds = [];
@@ -43,6 +44,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _db.EnsureCreated();
         _logbook = new FlightLogRepository(_db);
         _jobs = new JobRepository(_db);
+        _airlineJobs = new AirlineJobs(_db);
         _hangar = new HangarRepository(_db);
         _reputation = new ReputationRepository(_db);
         _career = new CareerRepository(_db);
@@ -335,7 +337,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
 
         Jobs.Clear();
-        foreach (var j in _jobs.Board(origin.Icao))
+        var offers = _jobs.Board(origin.Icao);
+        _airlineJobs.Mark(offers);
+        foreach (var j in offers)
         {
             j.DeadlineFactor = _mode.DeadlineFactor;
             j.Problem = common ?? HangarRules.JobProblem(here!.ToType(), (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) ?? "";
@@ -347,6 +351,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _originName = JobBoardView.ShortAirportName(_db.FindAirportName(origin.Icao) is { Length: > 0 } name ? name : origin.Icao);
         ArrangeBoard();
         _ = LoadBoardWeatherAsync(origin.Icao);
+        _ = OfferAirlineJobsAsync(origin);
         MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
             Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
         BoardTitle = here is null ? $"{common}."
@@ -836,7 +841,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task OpenSimBrief(IReadOnlyList<JobRow> jobs)
     {
         if (jobs.Count == 0 || !EnsureSimBriefUser()) return;
-        await PlanInSimBriefAsync(jobs[0].Dep, jobs[0].Arr, (int)jobs.Sum(j => j.Pax), jobs.Where(j => j.Pax == 0).Sum(j => j.PayloadLbs));
+        await PlanInSimBriefAsync(jobs[0].Dep, jobs[0].Arr, (int)jobs.Sum(j => j.Pax), jobs.Where(j => j.Pax == 0).Sum(j => j.PayloadLbs),
+            jobs.FirstOrDefault(j => j.Airline is not null)?.Airline);
     }
 
     // ---------- career: achievements, daily goals, passport ----------

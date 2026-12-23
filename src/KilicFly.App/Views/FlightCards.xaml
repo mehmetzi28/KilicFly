@@ -76,7 +76,7 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top">
                         <TextBlock Text="Real airline flights" Style="{StaticResource Heading}"/>
-                        <TextBlock Text="Pick a flight. SimBrief opens with it filled in: choose a route there (real-world ones are marked) and press Generate. KilicFly then imports the plan by itself."
+                        <TextBlock Text="Take a flight as a paid job, with as many passengers or as much cargo as your aircraft holds. SimBrief opens with it filled in: choose a route there (real-world ones are marked) and press Generate. KilicFly then imports the plan by itself."
                                    Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,6,0,16"/>
                         <Grid Margin="0,0,0,10">
                             <Grid.ColumnDefinitions>
@@ -98,6 +98,7 @@
                                 <TextBox Text="{Binding AirlineFilter, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
                             </StackPanel>
                         </Grid>
+                        <CheckBox IsChecked="{Binding AirlineOnlyMine}" Content="Only flights my aircraft can do" Margin="0,0,0,8"/>
                         <TextBlock Text="{Binding AirlineStatus}" Foreground="{StaticResource AccentText}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Bottom">
@@ -106,12 +107,12 @@
                         <TextBlock Text="{Binding CardMessage}" Style="{StaticResource CardNote}"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
                             <Button Content="Cancel" Command="{Binding CloseCardCommand}" Margin="0,0,8,0"/>
-                            <Button Content="Fly it without SimBrief" Command="{Binding UseAirlineFlightCommand}" Margin="0,0,8,0"
-                                    ToolTip="Fills in the airports only. Send plan to MSFS then uses KilicFly's own route, not a real airline one."/>
-                            <Button Content="Plan in SimBrief" Command="{Binding PlanAirlineFlightCommand}" Style="{StaticResource Primary}" Padding="20,8"/>
+                            <Button Content="Free flight instead" Command="{Binding UseAirlineFlightCommand}" Margin="0,0,8,0"
+                                    ToolTip="Fills in the airports of a free flight: XP but no pay"/>
+                            <Button Content="Take job and plan it" Command="{Binding TakeAirlineJobCommand}" Style="{StaticResource Primary}" Padding="20,8"/>
                         </StackPanel>
                     </StackPanel>
-                    <DataGrid ItemsSource="{Binding AirlineFlights}" SelectedItem="{Binding SelectedAirlineFlight}" Height="400">
+                    <DataGrid ItemsSource="{Binding AirlineFlights}" SelectedItem="{Binding SelectedAirlineFlight}" Height="350">
                         <DataGrid.RowStyle>
                             <!-- The usual selected row has the card's own color -->
                             <Style TargetType="DataGridRow">

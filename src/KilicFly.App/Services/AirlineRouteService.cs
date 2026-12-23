@@ -21,6 +21,11 @@ public sealed class AirlineRouteService
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KilicFly", "airlines");
 
+    // The board asks on every refresh, so the last airport's answers are kept.
+    private (string Dep, DateTime At, List<AirlineFlight> Flights)? _leaving;
+    private (string Icao, DateTime At, IReadOnlyDictionary<string, string> Live)? _live;
+    private static readonly TimeSpan LiveAge = TimeSpan.FromMinutes(5);
+
     private static HttpClient CreateClient()
     {
         var h = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
@@ -31,23 +36,29 @@ public sealed class AirlineRouteService
     /// <summary>The flights leaving an airport. Throws HttpRequestException or TaskCanceledException when there is no list yet and no internet.</summary>
     public async Task<List<AirlineFlight>> LeavingAsync(string dep)
     {
+        if (_leaving is { } l && l.Dep == dep && DateTime.UtcNow - l.At < MaxAge) return l.Flights;
         var routes = await FileAsync(RoutesUrl, "routes.csv.gz");
         var airlines = await FileAsync(AirlinesUrl, "airlines.csv");
-        return await Task.Run(() =>
+        var flights = await Task.Run(() =>
         {
             using var reader = new StreamReader(new GZipStream(File.OpenRead(routes), CompressionMode.Decompress));
             return AirlineRoutes.Leaving(reader, AirlineRoutes.ReadAirlines(airlines), dep);
         });
+        _leaving = (dep, DateTime.UtcNow, flights);
+        return flights;
     }
 
     /// <summary>What flies within 250 nm of the airport now (callsign -> aircraft type). Null when adsb.lol can't be reached.</summary>
     public async Task<IReadOnlyDictionary<string, string>?> LiveAsync(AirportRef near)
     {
+        if (_live is { } l && l.Icao == near.Icao && DateTime.UtcNow - l.At < LiveAge) return l.Live;
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            return AirlineRoutes.ReadLive(await Http.GetStringAsync(string.Create(CultureInfo.InvariantCulture,
+            var live = AirlineRoutes.ReadLive(await Http.GetStringAsync(string.Create(CultureInfo.InvariantCulture,
                 $"https://api.adsb.lol/v2/lat/{near.Lat:0.####}/lon/{near.Lon:0.####}/dist/250"), limit.Token));
+            _live = (near.Icao, DateTime.UtcNow, live);
+            return live;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {

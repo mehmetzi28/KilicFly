@@ -111,7 +111,7 @@ public sealed class JobRepository(Database db)
         return (offers.Count, null);
     }
 
-    private static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
+    internal static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
     {
         using var tx = c.BeginTransaction();
         foreach (var o in offers)
@@ -297,7 +297,9 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
 
     // Wording for the job cards.
     public string Title => ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
-    public string WhatText => $"{KindText}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
+    /// <summary>The real airline flight this job is, if it is one.</summary>
+    public AirlineFlight? Airline { get; set; }
+    public string WhatText => $"{(Airline is { } f ? $"{f.Airline} {f.Name}" : KindText)}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
     public string PlaceText => $"{Arr}, {DistanceNm:F0} nm";
     public bool HasLimit => TimeLimitMin is not null;
     /// <summary>The time limit in this career mode, in minutes.</summary>

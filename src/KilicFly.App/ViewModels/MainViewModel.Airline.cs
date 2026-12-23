@@ -9,8 +9,11 @@ using KilicFly.Data;
 
 namespace KilicFly.App.ViewModels;
 
-/// <summary>A real airline flight as the list shows it. Aircraft is the type flying it now, or empty when it isn't in the air nearby.</summary>
-public sealed record AirlineFlightRow(AirlineFlight Flight, string ArrName, double DistanceNm, bool InTheAir, string Aircraft)
+/// <summary>
+/// A real airline flight as the list shows it. Aircraft is the type flying it now, or empty when it isn't in the air nearby.
+/// Problem is why the pilot's own aircraft can't do it, or empty.
+/// </summary>
+public sealed record AirlineFlightRow(AirlineFlight Flight, string ArrName, double DistanceNm, bool InTheAir, string Aircraft, string Problem)
 {
     public string Name => Flight.Name;
     public string Airline => Flight.Airline;
@@ -20,8 +23,8 @@ public sealed record AirlineFlightRow(AirlineFlight Flight, string ArrName, doub
 }
 
 /// <summary>
-/// Real airline flights: pick one from the airport you are at, SimBrief opens with it filled in, and the plan you
-/// generate there comes back by itself.
+/// Real airline flights, on the job board and in a list of all of them. SimBrief opens with the flight filled in, and the
+/// plan you generate there comes back by itself.
 /// </summary>
 public sealed partial class MainViewModel
 {
@@ -37,13 +40,16 @@ public sealed partial class MainViewModel
     [ObservableProperty] private string _airlineFrom = "";
     [ObservableProperty] private string _airlineTo = "";
     [ObservableProperty] private string _airlineFilter = "";
+    /// <summary>Leave out flights the aircraft can't do. Most airline flights are too far for a small one.</summary>
+    [ObservableProperty] private bool _airlineOnlyMine = true;
     [ObservableProperty] private string _airlineStatus = "";
     [ObservableProperty] private IReadOnlyList<AirlineFlightRow> _airlineFlights = [];
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(PlanAirlineFlightCommand), nameof(UseAirlineFlightCommand))]
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(TakeAirlineJobCommand), nameof(UseAirlineFlightCommand))]
     private AirlineFlightRow? _selectedAirlineFlight;
 
     partial void OnAirlineToChanged(string value) => FilterAirlineFlights();
     partial void OnAirlineFilterChanged(string value) => FilterAirlineFlights();
+    partial void OnAirlineOnlyMineChanged(bool value) => FilterAirlineFlights();
 
     [RelayCommand(CanExecute = nameof(CanOpenFreeFlight))]
     private async Task OpenAirlineFlights()
@@ -74,7 +80,8 @@ public sealed partial class MainViewModel
             var flights = await _airlineRoutes.LeavingAsync(icao);
             var live = await liveTask;
             liveKnown = live is not null;
-            rows = await Task.Run(() => AirlineRows(from, flights, live));
+            var ac = BoardAircraft(from);
+            rows = await Task.Run(() => AirlineRows(from, flights, live, ac));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -88,20 +95,20 @@ public sealed partial class MainViewModel
         else if (!liveKnown) AirlineStatus += " Couldn't check which are in the air now.";
     }
 
-    private List<AirlineFlightRow> AirlineRows(AirportRef from, List<AirlineFlight> flights, IReadOnlyDictionary<string, string>? live)
+    private List<AirlineFlightRow> AirlineRows(AirportRef from, List<AirlineFlight> flights, IReadOnlyDictionary<string, string>? live, AircraftClass ac)
     {
         var rows = new List<AirlineFlightRow>();
-        var airports = _db.FindAirports(flights.Select(f => f.Arr).Distinct().ToList());
+        var airports = _airlineJobs.Airports(flights.Select(f => f.Arr));
         foreach (var to in flights.GroupBy(f => f.Arr))
         {
-            if (!airports.TryGetValue(to.Key, out var found)) continue;
-            var (arr, name) = found;
+            if (!airports.TryGetValue(to.Key, out var arr)) continue;
+            var problem = JobGenerator.DestinationProblem(from, arr, ac) ?? "";
             var nm = Geo.DistanceNm(from.Lat, from.Lon, arr.Lat, arr.Lon);
             rows.AddRange(to.Select(f =>
             {
                 var type = "";
                 var flying = live is not null && live.TryGetValue(f.Callsign, out type!);
-                return new AirlineFlightRow(f, name, nm, flying, type ?? "");
+                return new AirlineFlightRow(f, arr.Name, nm, flying, type ?? "", problem);
             }));
         }
         return rows.OrderByDescending(r => r.InTheAir).ThenBy(r => r.Airline, StringComparer.OrdinalIgnoreCase).ThenBy(r => r.DistanceNm).ToList();
@@ -111,19 +118,20 @@ public sealed partial class MainViewModel
     {
         var to = IcaoCode.Clean(AirlineTo);
         var airline = AirlineFilter.Trim();
-        AirlineFlights = _airlineAll.Where(r =>
-            (to.Length == 0 || r.Arr.StartsWith(to, StringComparison.OrdinalIgnoreCase) || r.ArrName.Contains(AirlineTo.Trim(), StringComparison.OrdinalIgnoreCase))
+        AirlineFlights = _airlineAll.Where(r => (!AirlineOnlyMine || r.Problem.Length == 0)
+            && (to.Length == 0 || r.Arr.StartsWith(to, StringComparison.OrdinalIgnoreCase) || r.ArrName.Contains(AirlineTo.Trim(), StringComparison.OrdinalIgnoreCase))
             && (airline.Length == 0 || r.Airline.Contains(airline, StringComparison.OrdinalIgnoreCase)
                 || r.Name.StartsWith(airline, StringComparison.OrdinalIgnoreCase) || r.Flight.Callsign.StartsWith(airline, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         if (_airlineAll.Count == 0) return;
         var flying = AirlineFlights.Count(r => r.InTheAir);
-        AirlineStatus = $"{AirlineFlights.Count:N0} flights{(flying > 0 ? $", {flying} in the air now (listed first)" : "")}.";
+        AirlineStatus = $"{AirlineFlights.Count:N0} flights{(flying > 0 ? $", {flying} in the air now (listed first)" : "")}."
+            + (AirlineFlights.Count == 0 && AirlineOnlyMine ? " Untick the box to see those your aircraft can't do." : "");
     }
 
     private bool HasAirlineFlight => SelectedAirlineFlight is not null;
 
-    /// <summary>Puts the flight's airports into the free flight card, without SimBrief.</summary>
+    /// <summary>Flies the airline flight as a free flight: no pay, and no SimBrief unless the pilot asks for it.</summary>
     [RelayCommand(CanExecute = nameof(HasAirlineFlight))]
     private void UseAirlineFlight()
     {
@@ -135,13 +143,52 @@ public sealed partial class MainViewModel
         CardMessage = $"{row.Airline} {row.Name} to {row.ArrName}.";
     }
 
+    /// <summary>Puts the airline flight on the job board as a paid job, chooses it there and plans it in SimBrief.</summary>
     [RelayCommand(CanExecute = nameof(HasAirlineFlight))]
-    private async Task PlanAirlineFlight()
+    private async Task TakeAirlineJob()
     {
         if (SelectedAirlineFlight is not { } row) return;
-        if (!EnsureSimBriefUser()) return;
-        UseAirlineFlight();
-        await PlanInSimBriefAsync(row.Flight.Dep, row.Arr, 0, 0, row.Flight);
+        if (!row.Flight.Dep.Equals(CurrentAirport, StringComparison.OrdinalIgnoreCase))
+        {
+            CardMessage = $"You are at {CurrentAirport}, and jobs start where you are. Pick a flight from {CurrentAirport}, or make this a free flight.";
+            return;
+        }
+        if (_db.FindAirport(CurrentAirport) is not { } origin) return;
+        var (id, problem) = _airlineJobs.Take(origin, row.Flight, BoardAircraft(origin), PilotRank(), payMultiplier: PayMultiplier(origin));
+        if (problem is not null) { CardMessage = $"{problem}."; return; }
+
+        CloseCard();
+        TabIndex = 0;
+        KindFilter = "All";
+        _selectedJobId = id;
+        RefreshBoard();
+        if (SelectedJob is { } job && job.Id == id) await OpenSimBrief([job]);
+    }
+
+    [ObservableProperty] private int _tabIndex; // 0 is the job board
+
+    /// <summary>What the board's jobs are sized for: the aircraft in use when it is here, else the best class the pilot may fly.</summary>
+    private AircraftClass BoardAircraft(AirportRef origin) =>
+        _activeAircraft is { } a && a.LocationIcao.Equals(origin.Icao, StringComparison.OrdinalIgnoreCase)
+            ? a.ToType().AsClass() : AircraftClasses.Best(_db.Licenses(_pilotId));
+
+    private int PilotRank() => Ranks.For(_db.GetPilot(_pilotId)?.Xp ?? 0).Number;
+    private double PayMultiplier(AirportRef origin) => Reputation.PayMultiplier(_reputation.Get(_pilotId, origin.Icao)) * _mode.PayFactor;
+
+    /// <summary>Tops the board up with real airline flights from here. Without internet the board just has none.</summary>
+    private async Task OfferAirlineJobsAsync(AirportRef origin)
+    {
+        if (Jobs.Count(j => j.Airline is not null) >= AirlineJobs.BoardOffers) return;
+        try
+        {
+            var liveTask = _airlineRoutes.LiveAsync(origin);
+            var flights = await _airlineRoutes.LeavingAsync(origin.Icao);
+            var flying = (await liveTask)?.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+            // The pilot may have moved on, or taken off, while the list came in.
+            if (_disposed || FlightActive || !origin.Icao.Equals(CurrentAirport, StringComparison.OrdinalIgnoreCase)) return;
+            if (_airlineJobs.EnsureBoard(origin, flights, flying, BoardAircraft(origin), PilotRank(), payMultiplier: PayMultiplier(origin)) > 0) RefreshBoard();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException or InvalidDataException) { }
     }
 
     /// <summary>SimBrief gives a plan only to someone who names its owner, so ask once.</summary>

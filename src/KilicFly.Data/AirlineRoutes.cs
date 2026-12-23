@@ -7,6 +7,9 @@ public sealed record AirlineFlight(string Callsign, string AirlineIcao, string F
 {
     /// <summary>TK1 when the callsign holds the ticket number. Many airlines fly under a scrambled one, and then only the callsign is known.</summary>
     public string Name => AirlineIata.Length > 0 && FlightNumber.All(char.IsDigit) ? AirlineIata + FlightNumber : Callsign;
+
+    private static readonly HashSet<string> CargoAirlines = ["FDX", "UPS", "DHK", "BCS", "DHX", "GTI", "CKS", "ABX", "NCA", "PAC"]; // no "cargo" in their names
+    public bool IsCargo => Airline.Contains("cargo", StringComparison.OrdinalIgnoreCase) || CargoAirlines.Contains(AirlineIcao);
 }
 
 /// <summary>

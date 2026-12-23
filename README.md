@@ -52,10 +52,10 @@ bottom then says what to do next.
 
 ### Real airline flights
 
-Press **Real airline flights** at the bottom and pick a flight from the list. SimBrief opens in the browser with it
-filled in; choose a route there (real-world ones are marked) and press Generate. KilicFly checks every 10 seconds for
-20 minutes and imports the plan by itself, then **Send plan to MSFS** sends it. The **SimBrief** button on a job works
-the same way. You need a free SimBrief account.
+The job board has up to five real airline flights that suit your aircraft (filter: **Airline**), paid like any other job.
+**Real airline flights** at the bottom lists all of them; **Take job and plan it** puts one on the board. Press
+**SimBrief** on a job and it opens in the browser with the flight filled in; choose a route there (real-world ones are marked) and press Generate. KilicFly checks every 10 seconds for
+20 minutes and imports the plan by itself, then **Send plan to MSFS** sends it. You need a free SimBrief account.
 
 ### Flight plans in MSFS 2024
 

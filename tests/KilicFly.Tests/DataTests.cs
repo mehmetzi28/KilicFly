@@ -28,10 +28,6 @@ public class DataTests
         var (a, r) = new AirportImporter(db).Import(Path.Combine(dir, "airports.csv"), Path.Combine(dir, "runways.csv"));
         Assert.Equal(2, a);
         Assert.Equal(2, r);
-        var found = db.FindAirports(["LTFM", "ZZZZ", "LTBA"]);
-        Assert.Equal(2, found.Count);
-        Assert.Equal("Istanbul Airport", found["LTFM"].Name);
-        Assert.Equal(41.2622, found["LTFM"].Airport.Lat, 4);
 
         var ltfm = db.FindAirport("ltfm");
         Assert.NotNull(ltfm);
