@@ -72,12 +72,12 @@ public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
         _ => $"Pass each sight within {SightNearNm:0} nm, {SightLowFt:N0} to {SightHighFt:N0} ft above ground",
     };
 
-    /// <summary>What is still on board after the finished stops, 0 to 1, or null when these stops don't change the load.</summary>
-    public double? LoadLeft(int stopsDone) => Kind switch
+    /// <summary>The load that is still on board after so many finished stops: the same one when these stops don't change it.</summary>
+    public LoadoutRequest LoadAfter(LoadoutRequest load, int stopsDone) => stopsDone <= 0 ? load : Kind switch
     {
-        JobKind.Skydiving => 0,
-        JobKind.Supply => 1 - (double)Math.Min(stopsDone, Stops.Count) / Stops.Count,
-        _ => null,
+        JobKind.Skydiving => load with { PayloadLbs = 0, Pax = 0, FuelLbs = null },
+        JobKind.Supply => load with { PayloadLbs = load.PayloadLbs * Math.Max(0, Stops.Count - stopsDone) / Stops.Count, FuelLbs = null },
+        _ => load,
     };
 
     /// <summary>The points for a flight plan. A search gives only the middle of its area away.</summary>

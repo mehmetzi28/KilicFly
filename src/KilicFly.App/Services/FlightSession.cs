@@ -35,6 +35,7 @@ public sealed class FlightSession : IDisposable
     private bool _finished;
     private DateTime _startedUtc;
     private FlightContext _context = new([], [], "", "", null);
+    private LoadKeeper? _keeper; // watches the load KilicFly put on board; null when the pilot loads the aircraft
     private DateTime _nextSaveUtc;
     private Telemetry? _latest;
     private static readonly TimeSpan SaveEvery = TimeSpan.FromSeconds(10);
@@ -67,7 +68,15 @@ public sealed class FlightSession : IDisposable
         _sim.Log += m => Message?.Invoke($"[sim] {m}");
         _sim.Crashed += () => { lock (_gate) _tracker?.OnCrash(DateTime.UtcNow); };
         _sim.TelemetryReceived += OnTelemetry;
-        _sim.LoadoutApplied += m => Message?.Invoke(m);
+        _sim.LoadoutApplied += m =>
+        {
+            // In the logbook too, so that it can be seen later when the load went in.
+            lock (_gate)
+                if (_tracker is not null && !_finished)
+                    try { _logbook.AddEvent(_flightId, new FlightEvent(DateTime.UtcNow, "loadout", m)); }
+                    catch (Exception ex) { App.Log("Logging the loadout", ex); } // must not end the SimConnect loop
+            Message?.Invoke(m);
+        };
     }
 
     /// <summary>Writes a job's payload (and fuel) into the aircraft. False when the sim isn't connected.</summary>
@@ -202,8 +211,11 @@ public sealed class FlightSession : IDisposable
         tracker.StopDone += s =>
         {
             // The skydivers or the supplies for this strip are gone, and so is their weight.
-            if (_plan?.Mission?.LoadLeft(tracker.Report.StopsDone.Count) is { } left && _context.Loadout is { } load)
-                _sim.ApplyLoadout(load with { PayloadLbs = (int)Math.Round(load.PayloadLbs * left), Pax = left > 0 ? load.Pax : 0, FuelLbs = null });
+            if (_plan?.Mission is { } m && _context.Loadout is { } load && m.LoadAfter(load, tracker.Report.StopsDone.Count) is var left && left != load)
+            {
+                _keeper = left.PayloadLbs > 0 ? new LoadKeeper(left) : null;
+                _sim.ApplyLoadout(left);
+            }
             StopDone?.Invoke(s);
         };
         tracker.TrackPoint += t => _logbook.AddTrackPoint(flightId, t);
@@ -216,6 +228,9 @@ public sealed class FlightSession : IDisposable
             Resumed?.Invoke(_plan.DeadlineUtc);
         };
         _tracker = tracker;
+        // What already left the aircraft on a mission must not come back when a flight is restored.
+        var aboard = _context.Loadout is { } wanted ? _plan?.Mission?.LoadAfter(wanted, tracker.Report.StopsDone.Count) ?? wanted : null;
+        _keeper = aboard is { PayloadLbs: > 0 } ? new LoadKeeper(aboard) : null;
     }
 
     private bool _resumedAfterSimRestart;
@@ -276,6 +291,7 @@ public sealed class FlightSession : IDisposable
                         SaveFlight();
                         Message?.Invoke("You left the flight in MSFS. It is saved here: load it again near where you stopped to carry on.");
                     }
+                    KeepLoad(tr, t);
                     MaybeTriggerFailure(tr, t);
                     if (tr.Phase.IsFinal()) Complete(tr, t);
                 }
@@ -295,6 +311,26 @@ public sealed class FlightSession : IDisposable
     }
 
     private bool _workerErrorLogged;
+
+    // Called with _gate held.
+    private void KeepLoad(FlightTracker tr, Telemetry t)
+    {
+        if (_keeper is not { } keeper || tr.Interrupted) return;
+        var check = keeper.Check(t, tr.Phase);
+        if (check == LoadCheck.Fine) return;
+        tr.Report.LoadResetBySim = true;
+        var load = keeper.Load;
+        var what = load.Pax > 0 ? $"{load.Pax} passengers ({load.PayloadLbs:N0} lb)" : $"{load.PayloadLbs:N0} lb";
+        string text;
+        if (check == LoadCheck.Reload)
+        {
+            text = $"The sim shows only {t.PayloadLbs:N0} lb on board. Loading {what} again\u2026";
+            _sim.ApplyLoadout(load with { FuelLbs = null }); // never touch the fuel again: some of it may be burned
+        }
+        else text = $"The aircraft doesn't keep the load KilicFly puts in ({t.PayloadLbs:N0} lb on board now). Enter {what} on the aircraft's own tablet if it has one. It won't cost you points.";
+        _logbook.AddEvent(_flightId, new FlightEvent(t.TimeUtc, "payload", text));
+        Message?.Invoke(text);
+    }
 
     // Called with _gate held.
     private void MaybeTriggerFailure(FlightTracker tr, Telemetry t)

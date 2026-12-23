@@ -494,8 +494,12 @@ public class MissionTests
     public void Supplies_get_lighter_at_every_strip()
     {
         var m = new Mission(JobKind.Supply, [Strip("A", 41.2), Strip("B", 41.4)]);
-        Assert.Equal([0.5, 0.0], new[] { m.LoadLeft(1)!.Value, m.LoadLeft(2)!.Value });
-        Assert.Null(Tour().LoadLeft(1));
+        var load = new LoadoutRequest(400, 0, 170, 90);
+        Assert.Equal(load, m.LoadAfter(load, 0));
+        Assert.Equal(new(200, 0, 170, null), m.LoadAfter(load, 1)); // the fuel stays as it is
+        Assert.Equal(new(0, 0, 170, null), m.LoadAfter(load, 2));
+        Assert.Equal(new(0, 0, 170, null), Jump().LoadAfter(new(380, 2, 170, 90), 1));
+        Assert.Equal(load, Tour().LoadAfter(load, 1));
         Assert.Contains($"Shortest runway: {1_800:N0} ft, unpaved", m.Task);
     }
 

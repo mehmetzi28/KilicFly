@@ -363,6 +363,29 @@ public sealed class Database
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// The closest airports with a real ICAO code, nearest first. Small fields rarely report the weather,
+    /// so a neighbour's report has to do. Which of these have a weather station is only known by asking.
+    /// </summary>
+    public IReadOnlyList<string> WeatherStationsNear(double lat, double lon, double withinNm = 25)
+    {
+        var deg = withinNm / 60.0 + 0.05;
+        using var c = Open();
+        return c.Query<NearRow>(
+            $"""
+            SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports
+            WHERE lat BETWEEN @lat - @deg AND @lat + @deg AND {LonNear}
+              AND ident GLOB '[A-Z][A-Z][A-Z][A-Z]' AND type IN ('large_airport', 'medium_airport', 'small_airport')
+            """,
+            new { lat, lon, deg, dlon = deg / Math.Max(0.1, Math.Cos(lat * Math.PI / 180)) })
+            .Select(a => (a.Icao, d: Geo.DistanceNm(lat, lon, a.Lat, a.Lon)))
+            .Where(x => x.d <= withinNm)
+            .OrderBy(x => x.d)
+            .Take(12)
+            .Select(x => x.Icao)
+            .ToList();
+    }
+
     private sealed class NearRow
     {
         public string Icao { get; set; } = "";
