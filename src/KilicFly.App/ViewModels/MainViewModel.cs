@@ -296,7 +296,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ArrangeBoard();
         ShowCurrentJob(context.Title, context.Detail);
 
-        if (first.Mission is { } mission) AddLog($"{first.KindText}: {first.Description}. The task: {mission.Task}. Then land back at {first.Dep}. Pays up to {reward:N0} cr.");
+        if (first.Mission is { } mission) AddLog($"{first.KindText}: {first.Description}. {mission.Task}. Then land back at {first.Dep}. Pays up to {reward:N0} cr.");
         else foreach (var j in jobs)
             AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.PayloadLbs:N0} lb, pays up to {j.Reward:N0} cr.");
         if (jobs.Count > 1) AddLog($"{jobs.Count} jobs on one flight: {loadText}, {first.DistanceText}, pays up to {reward:N0} cr in total.");

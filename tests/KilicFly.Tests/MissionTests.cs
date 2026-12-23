@@ -86,6 +86,15 @@ public class MissionTests
         Assert.False(Coastlines.IsLand(-40, -120));
     }
 
+    [Theory]
+    [InlineData("Beverley, East Riding of Yorkshire", "Beverley")]
+    [InlineData("Santa Cruz/Graciosa Bay/Luova", "Santa Cruz")]
+    [InlineData("\u015eile", "\u015eile")]
+    [InlineData("City", "")]
+    [InlineData("private airstrip agnes waters", "")]
+    [InlineData("", "")]
+    public void Towns_read_well(string town, string shown) => Assert.Equal(shown, MissionGenerator.TownName(town));
+
     // ---------- flying them ----------
 
     /// <summary>Flies straight lines past a mission at 1 sample a second.</summary>

@@ -322,7 +322,8 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
     // Wording for the job cards.
     public string Title => IsMission ? KindText : ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
     public string WhatText => IsMission ? Description : $"{KindText}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
-    public string PlaceText => IsMission ? $"Round trip, about {DistanceNm:F0} nm of flying" : $"{Arr}, {DistanceNm:F0} nm";
+    public string PlaceText => JobKind == JobKind.Skydiving ? "Near the airport and back"
+        : IsMission ? $"Round trip, {DistanceNm:F0} nm" : $"{Arr}, {DistanceNm:F0} nm";
     public bool HasLimit => TimeLimitMin is not null;
     /// <summary>The time limit in this career mode, in minutes.</summary>
     public double? LimitMinutes => TimeLimitMin * DeadlineFactor;

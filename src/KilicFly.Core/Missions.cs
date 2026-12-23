@@ -53,9 +53,9 @@ public sealed record Mission(JobKind Kind, IReadOnlyList<MissionStop> Stops)
     [JsonIgnore]
     public string Task => Kind switch
     {
-        JobKind.Skydiving => $"over the drop zone at {DropAglFt:N0} ft above ground or higher, {DropMaxKts} kt or slower",
-        JobKind.Rescue => $"search below {SearchHighFt:N0} ft above ground, then circle for {CircleSeconds / 60:0.#} minutes",
-        _ => $"pass each sight within {SightNearNm:0} nm, {SightLowFt:N0} to {SightHighFt:N0} ft above ground",
+        JobKind.Skydiving => $"Drop everyone over the zone from {DropAglFt:N0} ft above ground or higher, at {DropMaxKts} kt or less",
+        JobKind.Rescue => $"Search below {SearchHighFt:N0} ft above ground, then circle for {CircleSeconds / 60:0.#} minutes",
+        _ => $"Pass each sight within {SightNearNm:0} nm, {SightLowFt:N0} to {SightHighFt:N0} ft above ground",
     };
 
     /// <summary>The points for a flight plan. A search gives only the middle of its area away.</summary>
@@ -290,19 +290,31 @@ public static class MissionGenerator
         };
     }
 
+    /// <summary>
+    /// A town as OurAirports writes it, fit for a sentence: "Beverley, East Riding of Yorkshire" is "Beverley". Empty when
+    /// it isn't a name, such as "City" or "private airstrip agnes waters".
+    /// </summary>
+    public static string TownName(string town)
+    {
+        var name = town.Split(',', '/', '(', ';')[0].Trim();
+        return name.Length is < 2 or > 30 || !char.IsUpper(name[0]) || name is "City" or "Unknown" ? "" : name;
+    }
+
     private static JobOffer? Tour(AirportRef origin, IReadOnlyList<JobAirport> nearby, AircraftClass ac, Limits lim, int rank, Random rng, DateTime nowUtc, double pay)
     {
         if (ac.Seats < 1) return null;
         double Nm(double lat, double lon) => Geo.DistanceNm(origin.Lat, origin.Lon, lat, lon);
         bool Near(double lat, double lon) => Nm(lat, lon) is var d && d >= MinSightNm && d <= lim.MaxLegNm;
 
-        // Famous sights first; towns with a small airfield fill the rest.
-        var famous = Landmarks.All.Where(l => Near(l.Lat, l.Lon)).OrderBy(_ => rng.Next());
-        var towns = nearby.Where(a => a.Type == "small_airport" && a.Town.Length > 0 && a.Icao != origin.Icao && Near(a.Lat, a.Lon))
-            .OrderBy(_ => rng.Next()).Select(a => new Landmark(a.Town, a.Lat, a.Lon));
+        // One famous sight when there is one, then others and towns with a small airfield, mixed so tours keep changing.
+        var famous = Landmarks.All.Where(l => Near(l.Lat, l.Lon)).OrderBy(_ => rng.Next()).ToList();
+        var towns = nearby.Where(a => a.Type == "small_airport" && TownName(a.Town).Length > 0 && a.Icao != origin.Icao && Near(a.Lat, a.Lon))
+            .OrderBy(_ => rng.Next()).Select(a => new Landmark(TownName(a.Town), a.Lat, a.Lon));
         var want = rng.Next(2, 5);
+        var order = famous.Concat(towns).OrderBy(_ => rng.Next()).ToList();
+        if (famous.Count > 0) order.Insert(0, famous[0]);
         var chosen = new List<Landmark>();
-        foreach (var s in famous.Concat(towns))
+        foreach (var s in order)
         {
             if (chosen.Count == want) break;
             if (chosen.Any(c => c.Name == s.Name || Geo.DistanceNm(c.Lat, c.Lon, s.Lat, s.Lon) < SightsApartNm)) continue;

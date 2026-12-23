@@ -128,12 +128,12 @@ public sealed partial class MainViewModel
 
         if (mission is not null) JobFacts.Add(new("Your task", mission.Task));
         var course = !job.IsMission && MapOrigin is { } o && HasPlace(job) ? $", heading {Heading(Geo.BearingDeg(o.Lat, o.Lon, job.ArrLat, job.ArrLon))}\u00b0" : "";
-        JobFacts.Add(new("Distance", $"{(job.IsMission ? "about " : "")}{job.DistanceNm:F0} nm{course}"));
+        JobFacts.Add(new("Distance", $"{(job.IsMission ? "about " : "")}{job.DistanceNm:F0} nm{course}{(job.JobKind == JobKind.Skydiving ? " with the climb" : "")}"));
         if (type is { CruiseKts: > 0 } t) JobFacts.Add(new("Flight time", $"about {JobBoardView.Duration(Math.Max(5, Math.Round(job.DistanceNm / t.CruiseKts * 12) * 5))}"));
         JobFacts.Add(new("On board", JobBoardView.OnBoard(group, type?.MaxPayloadLbs)));
         JobFacts.Add(new("Experience", $"{group.Sum(j => j.Xp):N0} XP"));
         if (_weather.CachedMetar(job.Arr) is { } m)
-            JobFacts.Add(new("Weather there", $"{m.Category}, {(m.WindKt == 0 ? "calm" : $"wind {(m.WindDir is { } d ? d.ToString("000") : "variable")} at {m.WindKt} kt")}", m.Category.ToString()));
+            JobFacts.Add(new(job.IsMission ? "Weather here" : "Weather there", $"{m.Category}, {(m.WindKt == 0 ? "calm" : $"wind {(m.WindDir is { } d ? d.ToString("000") : "variable")} at {m.WindKt} kt")}", m.Category.ToString()));
         var limits = group.Where(j => j.HasLimit).ToList();
         if (limits.Count > 0) JobFacts.Add(new("Time limit", JobBoardView.Duration(limits.Min(j => j.LimitMinutes!.Value)), "Warn"));
         else JobFacts.Add(new("Offer open for", group.MinBy(j => j.ExpiresUtc, StringComparer.Ordinal)!.ExpiresText));

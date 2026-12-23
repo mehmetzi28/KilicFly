@@ -123,7 +123,7 @@ public sealed class RouteMap : FrameworkElement
         var reach = tour?.Places.MaxBy(p => Geo.DistanceNm(origin.Lat, origin.Lon, p.Lat, p.Lon));
         var view = _view = _moved?.Resized(w, h)
             ?? (tour is null ? RouteMapView.Fit(origin, Area ?? spots, Chosen, w, h, pad: 48)
-                : RouteMapView.Fit(origin, tour.Places, reach, w, h, pad: 90));
+                : RouteMapView.Fit(origin, tour.Places, reach, w, h, pad: Math.Min(90, h * 0.2)));
         if (_land is null || _landView != view) { _land = DrawLand(view); _landView = view; }
         dc.DrawGeometry(Land, Shore, _land);
         DrawRings(dc, view, origin);
