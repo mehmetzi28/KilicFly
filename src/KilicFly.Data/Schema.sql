@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     id              INTEGER PRIMARY KEY,
     pilot_id        INTEGER REFERENCES pilots(id),    -- NULL until accepted
     aircraft_id     INTEGER REFERENCES aircraft(id),
-    kind            TEXT NOT NULL CHECK (kind IN ('cargo','charter','bush','medical')),
+    kind            TEXT NOT NULL,                    -- JobKind in lower case
     dep_icao        TEXT NOT NULL REFERENCES airports(ident),
     arr_icao        TEXT NOT NULL REFERENCES airports(ident),
     distance_nm     REAL NOT NULL,

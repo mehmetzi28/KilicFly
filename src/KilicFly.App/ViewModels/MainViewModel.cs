@@ -29,6 +29,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private SimBriefPlan? _simBrief;
     private string? _simBriefPln;
     private List<JobKind> _activeJobKinds = [];
+    private Mission? _activeMission;
+    private bool _missingFound; // the rescue in progress has found what it searches for
     private GameMode _mode = GameModes.Normal;
     private readonly CompanyOperations _operations;
     private readonly DispatcherTimer _companyTimer;
@@ -63,6 +65,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _session.Message += m => _ui.InvokeAsync(() => AddLog(m));
         _session.PhaseChanged += c => _ui.InvokeAsync(() => AddLog($"{c.From} \u2192 {c.To}"));
         _session.Resumed += due => _ui.InvokeAsync(() => { _activeDeadlineUtc = _activeJobIds.Count > 0 ? due : null; UpdateDeadline(); });
+        _session.StopDone += s => _ui.InvokeAsync(() => OnStopDone(s));
         _session.Finished += o => _ui.InvokeAsync(() => OnFinished(o));
 
         // Above input: a stream of mouse messages (an open tooltip is enough) must not freeze the live numbers.
@@ -207,6 +210,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Events.Clear();
         _activeJobIds = [];
         _activeJobKinds = [];
+        _activeMission = null;
         var brief = _simBrief is { } sbp && sbp.Matches(dep.Icao, arr.Icao) && AutoLoad ? sbp : null;
         var loadout = brief is null ? null
             : new LoadoutRequest((int)brief.PayloadLbs, brief.Pax, PilotAllowanceLbs, AutoFuel && brief.RampFuelLbs > 0 ? brief.RampFuelLbs : null);
@@ -238,6 +242,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             items.Add(j.ToBundleItem());
         }
         var first = jobs[0];
+        if (first is { IsMission: true, Mission: null }) { AddLog("This mission can't be read any more. Pick another one."); return; }
         var dep = _db.FindAirport(first.Dep);
         var arr = _db.FindAirport(first.Arr);
         var accepted = new List<JobRow>();
@@ -259,12 +264,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var boarding = TimeSpan.FromSeconds(Math.Clamp(60 + payloadLbs / 10, 60, 120));
         var plan = new FlightPlan(dep!, arr!, payloadLbs + PilotAllowanceLbs, boarding, boarding,
             DeadlineUtc: limit is { } m ? DateTime.UtcNow.AddMinutes(m * _mode.DeadlineFactor) : null,
-            DepartureRunways: _db.Runways(dep!.Icao));
+            DepartureRunways: _db.Runways(dep!.Icao), Mission: first.Mission);
 
         HasResult = false;
         Events.Clear();
         _activeJobIds = jobs.Select(j => j.Id).ToList();
         _activeJobKinds = jobs.Select(j => j.JobKind).ToList();
+        _activeMission = first.Mission;
+        _missingFound = false;
         _activeDeadlineUtc = plan.DeadlineUtc;
         Departure = first.Dep;
         Arrival = first.Arr;
@@ -277,19 +284,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
         var loadout = AutoLoad ? new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel) : null;
         var context = new FlightContext(_activeJobIds, _activeJobKinds,
-            jobs.Count == 1
-                ? $"{first.KindText}, {first.Dep} \u2192 {first.Arr} {first.ArrName}"
+            first.IsMission ? $"{first.KindText} from {first.Dep}"
+                : jobs.Count == 1 ? $"{first.KindText}, {first.Dep} \u2192 {first.Arr} {first.ArrName}"
                 : $"{jobs.Count} jobs, {first.Dep} \u2192 {first.Arr} {first.ArrName}",
-            $"{what} \u00b7 {payloadLbs:N0} lb \u00b7 {first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
+            $"{what} \u00b7 {payloadLbs:N0} lb \u00b7 {(first.IsMission ? "about " : "")}{first.DistanceText} \u00b7 pays up to {reward:N0} cr \u00b7 {aircraft.Registration} {aircraft.Type.Name}", loadout);
         _session.BeginFlight(_pilotId, plan, reward, (int)jobs.Sum(j => j.Xp), first.Id, aircraft,
             PlanFailure(_activeAircraft, first.DistanceNm), FuelFactor(dep.Icao), _mode, context);
-        ShowNewFlightOnMap(dep, arr!);
+        ShowNewFlightOnMap(dep, arr!, first.Mission);
         FlightActive = true;
         foreach (var j in jobs) { Jobs.Remove(j); _picked.Remove(j.Id); }
         ArrangeBoard();
         ShowCurrentJob(context.Title, context.Detail);
 
-        foreach (var j in jobs)
+        if (first.Mission is { } mission) AddLog($"{first.KindText}: {first.Description}. The task: {mission.Task}. Then land back at {first.Dep}. Pays up to {reward:N0} cr.");
+        else foreach (var j in jobs)
             AddLog($"{j.KindText} job: {j.Description} to {j.Arr} ({j.ArrName}), {j.PayloadLbs:N0} lb, pays up to {j.Reward:N0} cr.");
         if (jobs.Count > 1) AddLog($"{jobs.Count} jobs on one flight: {loadText}, {first.DistanceText}, pays up to {reward:N0} cr in total.");
         if (wxWhy.Length > 0) AddLog(wxWhy + ".");
@@ -348,9 +356,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ArrangeBoard();
         _ = LoadBoardWeatherAsync(origin.Icao);
         MapView.ShowJobs(new MapPoint(origin.Lat, origin.Lon), origin.Icao,
-            Jobs.Where(j => j.ArrLat != 0 || j.ArrLon != 0).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
+            Jobs.Where(j => HasPlace(j) && !j.IsMission).Select(j => (new MapPoint(j.ArrLat, j.ArrLon), j.Arr, j.CanFly)));
         BoardTitle = here is null ? $"{common}."
-            : $"For your {here.Name} {here.Registration}: up to {(ac.Seats > 0 ? JobBoardView.Passengers(ac.Seats) + ", " : "")}{ac.MaxPayloadLbs:N0} lb.";
+            : $"For your {here.Name} {here.Registration}: up to {(ac.Seats > 0 ? JobBoardView.Passengers(ac.Seats) + ", " : "")}{ac.MaxPayloadLbs:N0} lb."
+              + (MissionGenerator.Suits(ac) && rank < MissionGenerator.RescueRank ? $" Search and rescue opens at {Ranks.All[MissionGenerator.RescueRank - 1].Title}." : "");
     }
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RequestJobsCommand))] private string _wantedAirport = "";
@@ -916,15 +925,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool CanSendPlan() => Ready && Departure.Trim().Length >= 3 && Arrival.Trim().Length >= 3;
 
     [RelayCommand(CanExecute = nameof(CanSendPlan))]
-    private Task SendPlan() => SendPlanAsync(IcaoCode.Clean(Departure), IcaoCode.Clean(Arrival));
+    private Task SendPlan() => IcaoCode.Clean(Departure) is var dep && IcaoCode.Clean(Arrival) is var arr && FlightActive && dep == arr
+        ? SendPlanAsync(dep, arr, _activeMission) : SendPlanAsync(dep, arr);
 
     /// <summary>
     /// Builds a realistic plan for the aircraft in use, saves it as a .PLN and gives it to MSFS: through the tablet
     /// connector in MSFS 2024, through SimConnect in MSFS 2020. The file is the fallback for loading it by hand.
     /// </summary>
-    private async Task SendPlanAsync(string depIcao, string arrIcao)
+    private async Task SendPlanAsync(string depIcao, string arrIcao, Mission? mission = null)
     {
-        if (_simBrief is { } sb && sb.Matches(depIcao, arrIcao) && _simBriefPln is { } sbPath && File.Exists(sbPath))
+        if (mission is null && _simBrief is { } sb && sb.Matches(depIcao, arrIcao) && _simBriefPln is { } sbPath && File.Exists(sbPath))
         {
             AddLog($"Sending your SimBrief plan: {sb.Route}");
             await LoadPlanInSim(sbPath);
@@ -936,7 +946,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (dep is null || arr is null) { AddLog($"Unknown airport: {(dep is null ? depIcao : arrIcao)}"); return; }
 
         var type = _activeAircraft?.ToType();
-        var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon));
+        var plan = FlightPlanner.Build(dep, arr, type, _db.NavaidsBetween(dep.Lat, dep.Lon, arr.Lat, arr.Lon), mission);
         string path;
         try
         {
@@ -952,7 +962,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         MapView.ShowPlan(plan.Waypoints.Select(w => (new MapPoint(w.Lat, w.Lon), w.Ident)).ToList());
         MapTitle = $"Plan: {plan.Summary}";
         AddLog($"Flight plan{(type is null ? "" : $" for the {type.Name}")}: {plan.Summary}.");
-        if (plan.RouteType == "Direct" && plan.DirectNm >= 40 && _db.NavaidCount() == 0)
+        if (mission is null && plan.RouteType == "Direct" && plan.DirectNm >= 40 && _db.NavaidCount() == 0)
             AddLog("Direct route: put OurAirports navaids.csv next to airports.csv and restart to get VOR waypoints.");
 
         await LoadPlanInSim(path);
@@ -982,12 +992,27 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     // ---------- map ----------
 
-    private void ShowNewFlightOnMap(AirportRef dep, AirportRef arr)
+    private void ShowNewFlightOnMap(AirportRef dep, AirportRef arr, Mission? mission = null)
     {
         MapView.ClearTrack();
         MapView.FollowAircraft = true;
+        if (mission is not null)
+        {
+            MapView.ShowMission(new MapPoint(dep.Lat, dep.Lon), dep.Icao, mission.Sketch);
+            MapTitle = $"Live: mission from {dep.Icao}";
+            return;
+        }
         MapView.ShowRoute(new MapPoint(dep.Lat, dep.Lon), dep.Icao, new MapPoint(arr.Lat, arr.Lon), arr.Icao);
         MapTitle = $"Live: {dep.Icao} \u2192 {arr.Icao}";
+    }
+
+    /// <summary>A search that found something shows the place on the map.</summary>
+    private void OnStopDone(StopResult s)
+    {
+        if (_activeMission is not { Kind: JobKind.Rescue } m || _missingFound || _db.FindAirport(Departure) is not { } dep) return;
+        _missingFound = true;
+        var found = m.Stops[s.Index];
+        MapView.ShowMission(new MapPoint(dep.Lat, dep.Lon), dep.Icao, m.Sketch with { Stops = [new MapSpot(found.Name, found.Lat, found.Lon)] }, zoom: false);
     }
 
     partial void OnSelectedFlightChanged(LogbookRow? value)
@@ -1116,6 +1141,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             foreach (var id in _activeJobIds) _jobs.Unaccept(id);
             _activeJobIds = [];
             _activeJobKinds = [];
+            _activeMission = null;
             _activeDeadlineUtc = null;
             FlightActive = false;
             FlightInterrupted = false;
@@ -1146,6 +1172,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _activeDeadlineUtc = _activeJobIds.Count > 0 ? start.DeadlineUtc : null;
         UpdateDeadline();
         AddLog("Flight started over: set the parking brake to begin boarding.");
+        if (_activeMission is not null && _db.FindAirport(Departure) is { } home)
+        {
+            _missingFound = false;
+            ShowNewFlightOnMap(home, home, _activeMission);
+        }
         if (start.Loadout is { } load && _session.ApplyLoadout(load)) AddLog("Loading the aircraft again\u2026");
     }
 
@@ -1158,7 +1189,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _session.Restore(save, _mode);
         Departure = save.Plan.Departure.Icao;
         Arrival = save.Plan.Arrival.Icao;
-        ShowNewFlightOnMap(save.Plan.Departure, save.Plan.Arrival);
+        _activeMission = save.Plan.Mission;
+        _missingFound = false;
+        ShowNewFlightOnMap(save.Plan.Departure, save.Plan.Arrival, _activeMission);
+        if (save.Tracker.Report.StopsDone is [{ } done, ..]) OnStopDone(done);
         FlightActive = true;
         FlightInterrupted = true;
         ShowCurrentJob(save.Context.Title, save.Context.Detail);
@@ -1356,8 +1390,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Diverting after a failure is good airmanship: customers don't hold it against you.
             if (o.Failure is not null && r.Diverted && o.Phase == FlightPhase.Completed) change = 0;
             var depRep = _reputation.Apply(_pilotId, r.DepartureIcao, change, delivered);
-            var arrRep = _reputation.Apply(_pilotId, r.PlannedArrivalIcao, change / 2, delivered);
-            standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}, {r.PlannedArrivalIcao} {change / 2:+0.#;-0.#;0} \u2192 {arrRep:F0}";
+            if (r.PlannedArrivalIcao == r.DepartureIcao) standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}";
+            else
+            {
+                var arrRep = _reputation.Apply(_pilotId, r.PlannedArrivalIcao, change / 2, delivered);
+                standingLine = $"Standing {r.DepartureIcao} {change:+0.#;-0.#;0} \u2192 {depRep:F0}, {r.PlannedArrivalIcao} {change / 2:+0.#;-0.#;0} \u2192 {arrRep:F0}";
+            }
             _activeJobIds = [];
             _activeDeadlineUtc = null;
         }
@@ -1368,6 +1406,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             FlightPhase.Completed when r.SlewOrTeleport => $"Void: {r.DepartureIcao} \u2192 {r.PlannedArrivalIcao}",
             FlightPhase.Completed when r.Diverted => $"Diverted: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao ?? "?"}",
+            FlightPhase.Completed when _activeMission is { } m => $"{JobRow.KindName(m.Kind)} {(jobDelivered ? "completed" : "not finished")}: {r.DepartureIcao}",
             FlightPhase.Completed => $"Completed: {r.DepartureIcao} \u2192 {r.ActualArrivalIcao}",
             _ => $"{o.Phase}: {r.DepartureIcao} \u2192 {r.PlannedArrivalIcao}",
         };
@@ -1380,6 +1419,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         };
         if (r.LandingVsFpm is { } vs)
             lines.Add($"Landing {vs:F0} fpm ({Scorer.Classify(vs * _mode.Rules.LandingFactor)}{(r.SimTouchdownFpm is { } sv ? $", sim says {sv:F0}" : "")}), {r.LandingG:F2} G, {r.Bounces} bounce(s)");
+        lines.AddRange(r.StopsDone.Select(d => $"{d.Quality * 100,3:0} %  {d.Note}"));
         lines.AddRange(s.Lines.Select(l => $"{l.Points,4:+0;-0}  {l.Reason}"));
         if (standingLine is not null) lines.Add(standingLine);
         if (o.Failure is { } fail) lines.Add($"Failure in flight: {fail.Name}");
@@ -1395,6 +1435,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var career = RecordCareer(o, jobDelivered).ToList();
         if (career.Count > 0) { lines.Add(""); lines.AddRange(career); }
         _activeJobKinds = [];
+        _activeMission = null;
         ResultBody = string.Join(Environment.NewLine, lines);
         HasResult = true;
 

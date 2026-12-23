@@ -20,6 +20,7 @@ public sealed class RouteMap : FrameworkElement
     public static readonly DependencyProperty SpotsProperty = Register(nameof(Spots), typeof(IReadOnlyList<MapSpot>));
     public static readonly DependencyProperty AreaProperty = Register(nameof(Area), typeof(IReadOnlyList<MapSpot>));
     public static readonly DependencyProperty ChosenProperty = Register(nameof(Chosen), typeof(MapSpot));
+    public static readonly DependencyProperty TourProperty = Register(nameof(Tour), typeof(MissionSketch));
     public static readonly DependencyProperty ChooseCommandProperty = Register(nameof(ChooseCommand), typeof(ICommand));
 
     public MapSpot? Origin { get => (MapSpot?)GetValue(OriginProperty); set => SetValue(OriginProperty, value); }
@@ -27,6 +28,8 @@ public sealed class RouteMap : FrameworkElement
     /// <summary>What the map shows room for; <see cref="Spots"/> when not set.</summary>
     public IReadOnlyList<MapSpot>? Area { get => (IReadOnlyList<MapSpot>?)GetValue(AreaProperty); set => SetValue(AreaProperty, value); }
     public MapSpot? Chosen { get => (MapSpot?)GetValue(ChosenProperty); set => SetValue(ChosenProperty, value); }
+    /// <summary>The chosen mission: a round trip past its stops, or an area to search.</summary>
+    public MissionSketch? Tour { get => (MissionSketch?)GetValue(TourProperty); set => SetValue(TourProperty, value); }
     /// <summary>Runs with the ICAO code of the clicked destination.</summary>
     public ICommand? ChooseCommand { get => (ICommand?)GetValue(ChooseCommandProperty); set => SetValue(ChooseCommandProperty, value); }
 
@@ -102,7 +105,8 @@ public sealed class RouteMap : FrameworkElement
         if (_moved is not { } moved) return;
         // The pilot's view stays while they compare jobs, but not when it would hide the job just chosen or a new departure.
         if (e.Property == OriginProperty && (e.OldValue as MapSpot)?.Icao != Origin?.Icao
-            || e.Property == ChosenProperty && Chosen is { } to && (e.OldValue as MapSpot)?.Icao != to.Icao && !moved.Shows(to))
+            || e.Property == ChosenProperty && Chosen is { } to && (e.OldValue as MapSpot)?.Icao != to.Icao && !moved.Shows(to)
+            || e.Property == TourProperty && Tour is { } tour && !tour.Places.All(moved.Shows))
             ShowAll();
     }
 
@@ -114,7 +118,12 @@ public sealed class RouteMap : FrameworkElement
         if (Origin is not { } origin || w < 50 || h < 50) return;
 
         var spots = Spots ?? [];
-        var view = _view = _moved?.Resized(w, h) ?? RouteMapView.Fit(origin, Area ?? spots, Chosen, w, h, pad: 48);
+        // A mission close by would be a speck among far destinations, so its farthest place decides like a chosen airport does.
+        var tour = Tour;
+        var reach = tour?.Places.MaxBy(p => Geo.DistanceNm(origin.Lat, origin.Lon, p.Lat, p.Lon));
+        var view = _view = _moved?.Resized(w, h)
+            ?? (tour is null ? RouteMapView.Fit(origin, Area ?? spots, Chosen, w, h, pad: 48)
+                : RouteMapView.Fit(origin, tour.Places, reach, w, h, pad: 90));
         if (_land is null || _landView != view) { _land = DrawLand(view); _landView = view; }
         dc.DrawGeometry(Land, Shore, _land);
         DrawRings(dc, view, origin);
@@ -122,13 +131,30 @@ public sealed class RouteMap : FrameworkElement
         if (Chosen is { } to)
             dc.DrawGeometry(null, CoursePen, Path(view, RouteMapView.GreatCircle(origin.Lat, origin.Lon, to.Lat, to.Lon)));
 
+        if (tour is { Area: { } area })
+        {
+            var edge = Enumerable.Range(0, 73).Select(i => RouteMapView.Destination(area.Lat, area.Lon, i * 5, tour.AreaNm)).ToList();
+            dc.DrawGeometry(null, CoursePen, Path(view, edge));
+        }
+        else if (tour is not null)
+        {
+            var from = origin;
+            foreach (var next in tour.Stops.Append(origin))
+            {
+                dc.DrawGeometry(null, CoursePen, Path(view, RouteMapView.GreatCircle(from.Lat, from.Lon, next.Lat, next.Lon)));
+                from = next;
+            }
+        }
+
         // Dots first, then names, the important ones before the others so they win when space is short.
         var taken = new List<Rect>();
         var ordered = spots.Where(s => s.Icao != Chosen?.Icao).ToList();
         foreach (var s in ordered) Mark(dc, view, s, 5, _over?.Icao == s.Icao ? Bright : Dot, taken);
         if (Chosen is { } c) Mark(dc, view, c, 8, Course, taken);
+        foreach (var p in tour?.Stops ?? []) Mark(dc, view, p, 7, Course, taken);
         Mark(dc, view, origin, 6.5, Bright, taken);
         WriteName(dc, view, origin, Bold, Bright, taken, must: true);
+        foreach (var p in tour?.Places ?? []) WriteName(dc, view, p, Bold, ChosenInk, taken, must: true);
         if (Chosen is { } c2) WriteName(dc, view, c2, Bold, ChosenInk, taken, must: true);
         if (_over is { } o && o.Icao != Chosen?.Icao) WriteName(dc, view, o, Bold, Bright, taken, must: true);
         foreach (var s in ordered.Where(s => s.Icao != _over?.Icao)) WriteName(dc, view, s, Regular, Bright, taken, must: false);

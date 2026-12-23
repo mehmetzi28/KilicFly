@@ -108,6 +108,36 @@ public sealed class MapPresenter
         Map.RefreshData();
     }
 
+    /// <summary>A mission from an airport and back: the stops in order, or the area to search and what was found in it.</summary>
+    public void ShowMission(MapPoint home, string homeIcao, Core.MissionSketch sketch, bool zoom = true)
+    {
+        var features = new List<IFeature>();
+        var stops = sketch.Stops.Select(s => (At: new MapPoint(s.Lat, s.Lon), Label: s.Icao)).ToList();
+        void Dashed(IEnumerable<MapPoint> points)
+        {
+            var line = new GeometryFeature(Line(points));
+            line.Styles.Add(new VectorStyle { Line = new Pen(Accent, 2.5) { PenStyle = PenStyle.Dash } });
+            features.Add(line);
+        }
+        var shown = new List<MapPoint> { home };
+        if (sketch.Area is { } area)
+        {
+            var edge = Enumerable.Range(0, 73).Select(i => Core.RouteMapView.Destination(area.Lat, area.Lon, i * 5, sketch.AreaNm))
+                .Select(p => new MapPoint(p.Lat, p.Lon)).ToList();
+            Dashed(edge);
+            shown.AddRange(edge);
+            features.Add(Airport(new MapPoint(area.Lat, area.Lon), area.Icao, Accent, 0.7));
+        }
+        else if (stops.Count > 0) Dashed([home, .. stops.Select(s => s.At), home]);
+        features.Add(Airport(home, homeIcao, Accent, 1.0));
+        features.AddRange(stops.Select(s => Airport(s.At, s.Label, Warn, 0.9)));
+        shown.AddRange(stops.Select(s => s.At));
+        _route.Features = features;
+        _route.FeaturesWereModified();
+        if (zoom) ZoomTo(shown);
+        Map.RefreshData();
+    }
+
     /// <summary>Your company's AI flights: their route and where they are now.</summary>
     public void ShowAiFlights(IEnumerable<(MapPoint From, MapPoint To, MapPoint Now, double Heading, string Label)> flights)
     {

@@ -16,6 +16,25 @@ public static class Coastlines
 
     public static IReadOnlyList<CoastRing> Rings => Loaded.Value;
 
+    /// <summary>True on land; false at sea and on the larger lakes.</summary>
+    public static bool IsLand(double lat, double lon)
+    {
+        var inside = false;
+        foreach (var r in Rings)
+        {
+            if (lat < r.MinLat || lat > r.MaxLat) continue;
+            for (var turn = -360; turn <= 360; turn += 360)
+            {
+                var x = lon + turn;
+                if (x < r.MinLon || x > r.MaxLon) continue;
+                for (int i = 0, j = r.Lon.Length - 1; i < r.Lon.Length; j = i++)
+                    if (r.Lat[i] > lat != r.Lat[j] > lat && x < (r.Lon[j] - r.Lon[i]) * (lat - r.Lat[i]) / (r.Lat[j] - r.Lat[i]) + r.Lon[i])
+                        inside = !inside;
+            }
+        }
+        return inside;
+    }
+
     /// <summary>
     /// The ring in screen units, with the points that make no difference inside the window left out. That keeps the map
     /// quick while it is dragged. Shore is false for the line to a point that only cuts land along the 180th meridian.

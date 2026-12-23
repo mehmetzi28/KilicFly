@@ -72,13 +72,21 @@ public static class Scorer
         if (r.Diverted) pay *= 0.25;                                            // cargo not delivered
         if (plan.DeadlineUtc is { } due && r.BlockOnUtc > due) pay *= 0.5;      // medical / VIP late
 
+        // A mission pays for each stop done, and for how well it was done.
+        var share = Mission.PayShare(r, rules);
+        pay *= share;
+
         // Wear: 0.05 % per flight hour plus a hit for anything harder than -500 fpm.
         var wear = r.AirMinutes / 60.0 * 0.05 + (vs < HardLandingFpm ? (HardLandingFpm - vs) / 50.0 : 0);
 
-        var xp = (int)Math.Round(xpReward * (score / 100.0) * (r.Diverted ? 0.5 : 1));
+        var xp = (int)Math.Round(xpReward * (score / 100.0) * (r.Diverted ? 0.5 : 1) * share);
 
         // Not penalised yet. Once fuel is bought in the economy, a flight without fuel burn should not pay.
         var warnings = new List<string>();
+        if (r.StopsDone.Count < r.StopsTotal)
+            warnings.Add($"The mission wasn't finished: {r.StopsDone.Count} of {r.StopsTotal} parts done, so the pay is lower.");
+        else if (share < 0.995)
+            warnings.Add($"The mission paid {share * 100:0} % because it could have been flown more precisely.");
         if (r.FuelNotTracked)
             warnings.Add("No fuel was burned. Turn fuel consumption on in the sim's assistance settings, or fuel costs and range checks won't work.");
         if (r.LandingVsFpm is null && r.LandingUtc is not null)
