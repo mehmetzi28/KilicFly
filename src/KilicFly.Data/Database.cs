@@ -484,8 +484,8 @@ public sealed class Database
         return c.ExecuteScalar<long?>("SELECT id FROM pilots ORDER BY id LIMIT 1");
     }
 
-    /// <summary>Starts a career: the pilot, the SEP license and the mode's starting capital.</summary>
-    public long CreatePilot(string name, string homeIcao, GameMode mode)
+    /// <summary>Starts a career: the pilot, the starting licenses (single-engine only unless told otherwise) and the mode's starting capital.</summary>
+    public long CreatePilot(string name, string homeIcao, GameMode mode, CareerStart? start = null)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -494,7 +494,8 @@ public sealed class Database
             INSERT INTO pilots(name, home_icao, current_icao, cash, mode) VALUES (@name, @homeIcao, @homeIcao, @cash, @mode);
             SELECT last_insert_rowid();
             """, new { name, homeIcao, cash = mode.StartingCash, mode = mode.Id.ToString() }, tx);
-        c.Execute("INSERT INTO pilot_licenses(pilot_id, license_code) VALUES (@pid, 'SEP')", new { pid }, tx);
+        c.Execute("INSERT INTO pilot_licenses(pilot_id, license_code) VALUES (@pid, @code)",
+            (start ?? CareerStarts.Beginner).Licenses.Select(code => new { pid, code }), tx);
         c.Execute("INSERT INTO transactions(pilot_id, amount, kind, note) VALUES (@pid, @cash, 'grant', @note)",
             new { pid, cash = mode.StartingCash, note = $"Starting capital ({mode.Name})" }, tx);
         tx.Commit();

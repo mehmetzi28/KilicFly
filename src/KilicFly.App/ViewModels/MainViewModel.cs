@@ -524,7 +524,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var backup = _db.BackupPath("backup");
         _companyTimer.Stop();
         _db.ResetCareer(backup);
-        _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode);
+        _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode, career.Value.Start);
         Events.Clear();
         HasResult = false;
         _picked.Clear();
@@ -535,7 +535,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Arrival = "";
         RefreshBoard();
         _companyTimer.Start();
-        AddLog($"New {career.Value.Mode.Name} career for {career.Value.Name} at {career.Value.Home}. The old one was saved to {backup}.");
+        AddLog($"New {career.Value.Mode.Name} career for {career.Value.Name} at {career.Value.Home}, starting with the {career.Value.Start.Name.ToLowerInvariant()}. The old one was saved to {backup}.");
     }
 
     private bool CanJumpTo() => CanJump && Ready && !FlightActive && Departure.Trim().Length >= 3;
@@ -1261,7 +1261,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             await _ui.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
             var career = Views.Dialogs.NewCareer(Environment.UserName, "LTBA", icao => _db.FindAirport(icao) is not null, canCancel: false);
             if (career is null) { Application.Current.Shutdown(); return; }
-            _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode);
+            _pilotId = _db.CreatePilot(career.Value.Name, career.Value.Home, career.Value.Mode, career.Value.Start);
         }
         RandomFailures = _db.GetSetting("random_failures") == "1";
         AutoLoad = _db.GetSetting("auto_payload") != "0";
