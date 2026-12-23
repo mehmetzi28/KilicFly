@@ -192,7 +192,7 @@ public sealed class MissionTracker(Mission mission, FlightReport report)
         if (t.AltAglFt > Mission.SearchHighFt || Distance(s, t) > Mission.SeenNm) return null;
         var minutes = report.MinutesSinceTakeoff(t.TimeUtc);
         return new(i, Math.Round(Quality(minutes, mission.ParMinutes, 2 * mission.ParMinutes), 2),
-            $"{s.Name} found {minutes:0} minutes after takeoff{(minutes > mission.ParMinutes ? $", later than the {mission.ParMinutes} minutes for full pay" : "")}");
+            $"{s.Name} found {minutes:0} min after takeoff{(minutes > mission.ParMinutes ? $", later than the {mission.ParMinutes} min for full pay" : "")}");
     }
 
     private StopResult? Circle(int i, in Telemetry t, TimeSpan dt)

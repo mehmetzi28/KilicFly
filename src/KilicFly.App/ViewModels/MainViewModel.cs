@@ -281,7 +281,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var loadText = pax > 0 ? $"{pax} pax ({payloadLbs:N0} lb)" : $"{payloadLbs:N0} lb";
         var what = jobs.Count == 1 ? first.Description : string.Join(" + ", jobs.Select(j => j.Description));
         var fromSimBrief = AutoLoad && _simBrief is { } sb && sb.Matches(first.Dep, first.Arr) && sb.RampFuelLbs > 0;
-        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm);
+        var fuel = !AutoFuel ? (double?)null : fromSimBrief ? _simBrief!.RampFuelLbs : Loadout.TripFuelLbs(aircraft.Type, first.DistanceNm)
+            + (first.JobKind == JobKind.Rescue ? aircraft.Type.BurnLbsHr * 0.5 : 0); // half an hour more, in case the search takes long
         var loadout = AutoLoad ? new LoadoutRequest((int)payloadLbs, pax, PilotAllowanceLbs, fuel) : null;
         var context = new FlightContext(_activeJobIds, _activeJobKinds,
             first.IsMission ? $"{first.KindText} from {first.Dep}"
