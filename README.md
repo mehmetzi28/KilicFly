@@ -77,6 +77,10 @@ MSFS 2024 ignores plans sent over SimConnect. In KilicFly, open **Flight options
 planner, the aircraft's GPS and ATC, and KilicFly says what MSFS confirmed. The app talks to KilicFly on this PC only
 (`127.0.0.1:47824`). MSFS 2020 still gets plans over SimConnect.
 
+Small planes (cruising below 18,000 ft) get VFR plans, bigger ones IFR. The runways face the real wind right now,
+taken from the airport's own weather report or the nearest one within 25 nm. In calm wind, or without a report, they
+follow the route. Set MSFS to live weather to have the same wind there.
+
 For `fly`: spawn parked at the departure airport, set the parking brake and wait 60 s for
 boarding, then taxi, fly, land, park with the brake set and engines off, and wait 60 s for
 unloading. The probe prints each phase change, then the score sheet, and writes the flight

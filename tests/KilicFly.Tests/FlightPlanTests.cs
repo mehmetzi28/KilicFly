@@ -31,18 +31,18 @@ public class FlightPlanTests
     public void Cruise_levels_suit_the_aircraft_distance_and_direction()
     {
         // C172, 25 nm hop eastbound: the floor, an odd thousand.
-        Assert.Equal(3_000, FlightPlanner.CruiseAltitude(Type("C172"), 25, 90, 163, 325));
+        Assert.Equal(3_000, FlightPlanner.CruiseAltitude(Type("C172"), 25, 90, 163, 325, vfr: false));
         // C172 westbound 120 nm: even thousands, capped at its 10,000 ft.
-        var c172 = FlightPlanner.CruiseAltitude(Type("C172"), 120, 270, 163, 325);
+        var c172 = FlightPlanner.CruiseAltitude(Type("C172"), 120, 270, 163, 325, vfr: false);
         Assert.True(c172 % 2_000 == 0 && c172 <= 10_000 && c172 >= 6_000, $"{c172}");
         // A320 over 250 nm eastbound: a flight level in the 20s or 30s, odd.
-        var a320 = FlightPlanner.CruiseAltitude(Type("A20N"), 250, 100, 163, 3125);
+        var a320 = FlightPlanner.CruiseAltitude(Type("A20N"), 250, 100, 163, 3125, vfr: false);
         Assert.InRange(a320, 25_000, 39_000);
         Assert.Equal(1, a320 / 1_000 % 2);
         // Long haul: the type's ceiling at most.
-        Assert.True(FlightPlanner.CruiseAltitude(Type("B77W"), 4000, 300, 0, 0) <= 41_000);
+        Assert.True(FlightPlanner.CruiseAltitude(Type("B77W"), 4000, 300, 0, 0, vfr: false) <= 41_000);
         // High airport: at least 2,000 ft above it.
-        Assert.True(FlightPlanner.CruiseAltitude(Type("C172"), 30, 90, 5_400, 100) >= 7_400);
+        Assert.True(FlightPlanner.CruiseAltitude(Type("C172"), 30, 90, 5_400, 100, vfr: false) >= 7_400);
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public class FlightPlanTests
         var fp = xml.Root!.Element("FlightPlan.FlightPlan")!;
         Assert.Equal("LTBA", fp.Element("DepartureID")!.Value);
         Assert.Equal("LTAC", fp.Element("DestinationID")!.Value);
-        Assert.Equal("IFR", fp.Element("FPType")!.Value);
+        Assert.Equal("VFR", fp.Element("FPType")!.Value);
         Assert.Equal(plan.CruiseAltFt, (int)double.Parse(fp.Element("CruisingAlt")!.Value, System.Globalization.CultureInfo.InvariantCulture));
         var wps = fp.Elements("ATCWaypoint").ToList();
         Assert.Equal(plan.Waypoints.Count, wps.Count);
@@ -93,6 +93,114 @@ public class FlightPlanTests
         Assert.NotNull(wps[0].Element("RunwayNumberFP"));
         Assert.Equal("N40° 58' 36.84\",E28° 48' 52.56\",+000163.00", FlightPlanner.Lla(40.9769, 28.8146, 163));
         Assert.Equal("S33° 56' 46.00\",E151° 10' 37.00\",-000010.00", FlightPlanner.Lla(-33.946111, 151.176944, -10));
+    }
+
+    [Fact]
+    public void Vfr_levels_are_odd_or_even_thousands_plus_500()
+    {
+        Assert.Equal(3_500, FlightPlanner.CruiseAltitude(Type("C172"), 25, 90, 163, 325, vfr: true));
+        Assert.Equal(4_500, FlightPlanner.CruiseAltitude(Type("C172"), 25, 270, 163, 325, vfr: true));
+        Assert.Equal(9_500, FlightPlanner.CruiseAltitude(Type("C172"), 300, 90, 163, 325, vfr: true));  // under its 10,000 ft
+        Assert.Equal(8_500, FlightPlanner.CruiseAltitude(Type("C172"), 300, 270, 163, 325, vfr: true));
+    }
+
+    [Fact]
+    public void A_low_flying_type_gets_a_plan_from_a_high_airport()
+    {
+        // 2,000 ft above a 4,000 ft field is more than the Cub's usual 5,000 ft.
+        Assert.Equal(7_500, FlightPlanner.CruiseAltitude(Type("J3"), 40, 90, 4_000, 100, vfr: true));
+    }
+
+    [Theory]
+    [InlineData("C172", true)]
+    [InlineData("DA62", true)]
+    [InlineData("C208", true)]
+    [InlineData("TBM9", false)]
+    [InlineData("A20N", false)]
+    public void Small_planes_fly_vfr_and_the_rest_ifr(string type, bool vfr)
+    {
+        var plan = FlightPlanner.Build(Ltba, Ltac, Type(type), Navaids());
+        Assert.Equal(vfr, plan.Vfr);
+        Assert.Equal(vfr ? 500 : 0, plan.CruiseAltFt % 1_000);
+        Assert.Contains(vfr ? "VFR" : "IFR", plan.Summary);
+    }
+
+    private static Metar Wx(string rest) => Metars.Parse($"LTBA 201420Z {rest} 08/05 Q1012")!;
+    private static FlightPlanModel WithWind(Metar? dep, Metar? arr = null, string type = "C172") =>
+        FlightPlanner.Build(Ltba, Ltac, Type(type), [], null, dep, arr);
+
+    [Fact]
+    public void Runways_face_the_wind_not_the_route()
+    {
+        Assert.Equal("05", WithWind(null).DepartureRunway);                      // eastbound, no weather report
+        Assert.Equal("23", WithWind(Wx("24015KT 9999")).DepartureRunway);
+        Assert.Equal("35R", WithWind(Wx("35015KT 9999")).DepartureRunway);
+        Assert.Equal("21L", WithWind(null, Wx("20015KT 9999")).ArrivalRunway);
+        Assert.Contains(WithWind(Wx("24015KT 9999")).Notes, n => n.Contains("23") && n.Contains("240") && n.Contains("15 kt"));
+    }
+
+    [Theory]
+    [InlineData("24003KT 9999")]
+    [InlineData("00000KT 9999")]
+    [InlineData("VRB08KT 9999")]
+    public void Calm_or_variable_wind_leaves_the_runway_to_the_route(string wind)
+    {
+        var plan = WithWind(Wx(wind));
+        Assert.Equal("05", plan.DepartureRunway);
+        Assert.Empty(plan.Notes);
+    }
+
+    [Fact]
+    public void The_wind_never_picks_a_runway_too_short_for_the_aircraft()
+    {
+        // A 1,800 ft strip straight into the wind beside a 10,000 ft runway across it.
+        var field = Ltba with { Runways = [new("09/27", 41, 28.80, 41, 28.8066, 60), new("18/36", 41.0137, 28.81, 40.9863, 28.81, 150)] };
+        string? Runway(string type) => FlightPlanner.Build(field, Ltac, Type(type), [], null, Wx("27020KT 9999")).DepartureRunway;
+        Assert.Equal("27", Runway("J3"));
+        Assert.Contains(Runway("A20N"), new[] { "18", "36" });
+    }
+
+    [Fact]
+    public void Of_two_parallel_runways_the_longer_one_is_used()
+    {
+        RunwayRef shorter = new("36L/18R", 41, 28.80, 41.010, 28.80, 100), longer = new("36R/18L", 41, 28.82, 41.027, 28.82, 150);
+        foreach (var runways in new[] { new[] { shorter, longer }, [longer, shorter] })
+            Assert.Equal("36R", Metars.BestRunway(Wx("35015KT 9999"), runways)!.Value.Runway);
+    }
+
+    [Fact]
+    public void A_vfr_plan_warns_when_the_weather_is_too_bad_for_it()
+    {
+        Assert.Contains(WithWind(Wx("00000KT 0800 FG OVC003")).Notes, n => n.Contains("LTBA") && n.Contains("VFR"));
+        Assert.Empty(WithWind(Wx("00000KT 0800 FG OVC003"), type: "A20N").Notes);
+    }
+
+    [Fact]
+    public void Missions_take_the_runway_into_the_wind_both_ways()
+    {
+        var tour = new Mission(JobKind.Sightseeing, [new(StopKind.FlyPast, "Sight", 41.2, 29.4)]);
+        var plan = FlightPlanner.Build(Ltba, Ltba, Type("C172"), [], tour, Wx("24015KT 9999"), Wx("24015KT 9999"));
+        Assert.Equal(("23", "23"), (plan.DepartureRunway, plan.ArrivalRunway));
+        Assert.Single(plan.Notes);
+    }
+
+    [Fact]
+    public void Finds_the_airports_around_a_field_that_may_report_the_weather()
+    {
+        var db = new Database(Path.Combine(Directory.CreateTempSubdirectory().FullName, "t.db"));
+        db.EnsureCreated();
+        using (var c = db.Open())
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = """
+                INSERT INTO airports (ident, name, lat, lon, type) VALUES
+                ('TR-0001', 'Strip', 41.00, 28.80, 'small_airport'), ('LTFM', 'Near', 41.25, 28.80, 'large_airport'),
+                ('LTBA', 'Nearest', 41.05, 28.80, 'medium_airport'), ('LTAC', 'Far', 41.00, 33.00, 'large_airport'),
+                ('TR-0002', 'No code', 41.01, 28.80, 'small_airport'), ('LTXX', 'Shut', 41.02, 28.80, 'closed')
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        Assert.Equal(["LTBA", "LTFM"], db.WeatherStationsNear(41.00, 28.80));
     }
 
     [Fact]
