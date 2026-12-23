@@ -74,9 +74,9 @@ public sealed class CompanyRepository(Database db)
         var id = c.ExecuteScalar<long>(
             """
             INSERT INTO ai_pilots(pilot_id, name, skill, license, salary_per_day, hired_utc, paid_until_utc)
-            VALUES (@pilotId, @Name, @Skill, @License, @SalaryPerDay, @now, @now);
+            VALUES (@pilotId, @Name, @Skill, @License, @SalaryPerDay, @now, @paidUntil);
             SELECT last_insert_rowid();
-            """, new { pilotId, who.Name, who.Skill, who.License, who.SalaryPerDay, now }, tx);
+            """, new { pilotId, who.Name, who.Skill, who.License, who.SalaryPerDay, now, paidUntil = ToSql(nowUtc.AddDays(2)) }, tx); // the fee covers two days
         Money(c, tx, pilotId, -who.HiringFee, "hiring", id, $"Hired {who.Name}");
         tx.Commit();
         return null;

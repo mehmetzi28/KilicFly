@@ -29,4 +29,7 @@ public readonly record struct Telemetry(
 {
     /// <summary>Payload estimate: everything that is neither airframe nor fuel (includes the pilot).</summary>
     public double PayloadLbs => Math.Max(0, TotalWeightLbs - EmptyWeightLbs - FuelLbs);
+
+    /// <summary>True at 0 north, 0 east, in the sea off Africa: MSFS keeps the aircraft there while its menus are open.</summary>
+    public bool InSimMenu => Math.Abs(Lat) < 0.1 && Math.Abs(Lon) < 0.1;
 }

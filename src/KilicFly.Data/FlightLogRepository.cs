@@ -202,6 +202,7 @@ public sealed class LogbookRow
     public long? Score { get; set; }
     public long? Payout { get; set; }
     public string Result { get; set; } = "";
+    public string ResultText => Result.Length == 0 ? "" : char.ToUpperInvariant(Result[0]) + Result[1..].Replace('_', ' ');
 
     public string Date => DateTime.TryParse(BlockOffUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var d)
         ? d.ToLocalTime().ToString("dd MMM HH:mm") : "";

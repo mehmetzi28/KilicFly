@@ -34,8 +34,10 @@ foreach ($name in 'MSFS2024_SDK', 'MSFS_SDK') {
 
 function Get-SourceStamp($root) {
     $files = @(Get-ChildItem -Path (Join-Path $root 'src'), (Join-Path $root 'tests') -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' -and $_.Extension -in '.cs', '.xaml', '.csproj', '.sql', '.ico', '.json', '.props' })
-    $files += @(Get-ChildItem -Path $root -File -Filter '*.props' -ErrorAction SilentlyContinue)
+        Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' })
+    # The airport data and this launcher are copied by an update too.
+    $files += @(Get-ChildItem -Path $root -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -eq '.props' -or $_.Name -in 'airports.csv', 'runways.csv', 'navaids.csv', 'launch.ps1' })
     $text = ($files | Sort-Object FullName | ForEach-Object { "$($_.FullName.Substring($root.Length))|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" }) -join "`n"
     $sha = [System.Security.Cryptography.SHA256]::Create()
     [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', '')
@@ -134,7 +136,15 @@ if (Get-Process -Name KilicFly -ErrorAction SilentlyContinue) {
     if (-not $NoStart) { Show-Message 'KilicFly is already running.' }
     exit 0
 }
+# A second click on the icon while the first is still updating must not build into the same folder.
+$busy = New-Object System.Threading.Mutex($false, 'Local\KilicFly.Launcher')
+try { $mine = $busy.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) {
+    if ($Interactive) { Write-Host 'KilicFly is being updated by its icon right now. Try again in a minute.'; exit 1 }
+    exit 0
+}
 try { Update-KilicFly }
 catch { Write-Log "Update error: $_"; if (-not (Test-Path $exe)) { Show-Message "KilicFly could not be built: $_" 'Error'; exit 1 } }
+finally { $busy.ReleaseMutex() }
 
 if (-not $NoStart -and (Test-Path $exe)) { Start-Process -FilePath $exe -WorkingDirectory $appDir }

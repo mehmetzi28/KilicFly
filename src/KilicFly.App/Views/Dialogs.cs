@@ -97,13 +97,13 @@ public static class Dialogs
                 GroupName = "mode",
                 IsChecked = m.Id == Difficulty.Normal,
                 Margin = new Thickness(0, 6, 0, 0),
-                Foreground = (Brush)Application.Current.FindResource("Text"),
+                Style = (Style)Application.Current.FindResource("Choice"),
                 Content = new StackPanel
                 {
                     Children =
                     {
                         new TextBlock { Text = m.Name, FontWeight = FontWeights.SemiBold },
-                        new TextBlock { Text = m.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 440,
+                        new TextBlock { Text = m.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Left,
                                         Foreground = (Brush)Application.Current.FindResource("Muted") },
                     },
                 },
@@ -128,6 +128,6 @@ public static class Dialogs
         };
         w.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
         if (w.ShowDialog() != true) return null;
-        return (name.Text.Trim(), home.Text.Trim().ToUpperInvariant(), choices.First(c => c.Button.IsChecked == true).Mode);
+        return (name.Text.Trim(), IcaoCode.Clean(home.Text), choices.First(c => c.Button.IsChecked == true).Mode);
     }
 }

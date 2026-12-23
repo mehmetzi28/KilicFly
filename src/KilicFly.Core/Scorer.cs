@@ -62,7 +62,7 @@ public static class Scorer
             // Only leaving part of the load behind costs points. Carrying more is fine: the sim's default
             // passengers or bags often add weight the job doesn't know about.
             var shortBy = (plan.ExpectedPayloadLbs - r.PayloadAtBlockOffLbs) / plan.ExpectedPayloadLbs;
-            Add($"Payload {r.PayloadAtBlockOffLbs:F0} lbs, {plan.ExpectedPayloadLbs:F0} contracted (part of the load left behind)", shortBy > 0.15 ? -15 : 0);
+            Add($"Payload {r.PayloadAtBlockOffLbs:N0} lb, {plan.ExpectedPayloadLbs:N0} lb agreed (part of the load left behind)", shortBy > 0.15 ? -15 : 0);
         }
 
         var score = Math.Clamp(100 + lines.Sum(l => l.Points), 0, 100);

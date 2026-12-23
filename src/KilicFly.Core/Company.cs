@@ -87,10 +87,13 @@ public static class Company
         return new AiFlightResult(score, (int)(Math.Round(pay / 10) * 10), (int)(Math.Round(fuel / 10) * 10), Math.Round(loss, 2), incident);
     }
 
-    /// <summary>Where an AI flight is now, by straight-line interpolation between the airports.</summary>
+    /// <summary>Where an AI flight is now, along the shortest route between the airports.</summary>
     public static (double Lat, double Lon, double Heading) Position(AirportRef dep, AirportRef arr, DateTime start, DateTime end, DateTime now)
     {
         var f = end <= start ? 1 : Math.Clamp((now - start) / (end - start), 0, 1);
-        return (dep.Lat + (arr.Lat - dep.Lat) * f, dep.Lon + (arr.Lon - dep.Lon) * f, Geo.BearingDeg(dep.Lat, dep.Lon, arr.Lat, arr.Lon));
+        var course = Geo.BearingDeg(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
+        if (f >= 1) return (arr.Lat, arr.Lon, course);
+        var (lat, lon) = RouteMapView.Destination(dep.Lat, dep.Lon, course, Geo.DistanceNm(dep.Lat, dep.Lon, arr.Lat, arr.Lon) * f);
+        return (lat, lon, Geo.BearingDeg(lat, lon, arr.Lat, arr.Lon));
     }
 }

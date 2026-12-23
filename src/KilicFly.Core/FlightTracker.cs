@@ -70,7 +70,7 @@ public sealed class FlightTracker
     public DateTime StoppedUtc { get; private set; }
 
     /// <summary>
-    /// Set by the caller when the sim itself was started again since <see cref="StoppedUtc"/>. If it wasn't, only
+    /// Set when the sim itself was started again since <see cref="StoppedUtc"/>, or the pilot left to its menus. If not, only
     /// KilicFly was away and the aircraft may have flown on, or even landed.
     /// </summary>
     public bool SimRestarted { get; set; }
@@ -86,7 +86,7 @@ public sealed class FlightTracker
     }
 
     public TrackerState Save(DateTime utc) =>
-        new(Phase, Report, _last, Interrupted ? StoppedUtc : _last?.TimeUtc ?? utc, _touchdownUtc, _fuelWarned);
+        new(Phase, Report, _last, Interrupted ? StoppedUtc : _last?.TimeUtc ?? utc, _touchdownUtc, _fuelWarned, SimRestarted);
 
     /// <summary>A tracker that is on hold where the saved one stopped.</summary>
     public static FlightTracker Restore(FlightPlan plan, TrackerState s, FlightRules? rules = null) => new(plan, rules)
@@ -98,6 +98,7 @@ public sealed class FlightTracker
         _fuelWarned = s.FuelWarned,
         Interrupted = !s.Phase.IsFinal(),
         StoppedUtc = s.StoppedUtc,
+        SimRestarted = s.SimRestarted,
     };
 
     private string WaitingToResume => Phase switch
@@ -128,6 +129,7 @@ public sealed class FlightTracker
             return true;
         }
 
+        if (t.InSimMenu) return false;
         var nm = Geo.DistanceNm(prev.Lat, prev.Lon, t.Lat, t.Lon);
         // The flight went on without KilicFly: count the time the distance took, not the time the sim was paused.
         var flown = TimeSpan.Zero;
@@ -191,6 +193,12 @@ public sealed class FlightTracker
     {
         if (Phase.IsFinal()) return;
         if (Interrupted && !TryResume(t)) return;
+        if (LeftToMenu(t))
+        {
+            Interrupt(t.TimeUtc);
+            SimRestarted = true; // the next flight in the sim is a fresh one
+            return;
+        }
 
         var dt = _last is { } prev && t.TimeUtc > prev.TimeUtc ? t.TimeUtc - prev.TimeUtc : TimeSpan.Zero;
         Monitor(t, dt);
@@ -210,6 +218,10 @@ public sealed class FlightTracker
 
         _last = t;
     }
+
+    /// <summary>Quitting to the sim's menu puts the aircraft far away in one step. That is an interruption, not a teleport.</summary>
+    private bool LeftToMenu(in Telemetry t) =>
+        Phase >= FlightPhase.TaxiOut && t.InSimMenu && _last is { InSimMenu: false } prev && Geo.DistanceNm(prev.Lat, prev.Lon, t.Lat, t.Lon) > 5;
 
     /// <summary>Call when the sim raises its "Crashed" system event.</summary>
     public void OnCrash(DateTime utc)
@@ -452,6 +464,7 @@ public sealed class FlightTracker
             if (t.AltAglFt > _rules.TouchAndGoAglFt)
             {
                 Report.TouchAndGos++;
+                ForgetLanding();
                 Log(t.TimeUtc, "touch_and_go", "Touch-and-go");
                 _airCandidate = FlightPhase.Climb;
                 _airCandidateSince = t.TimeUtc;
@@ -485,11 +498,21 @@ public sealed class FlightTracker
             SetPhase(FlightPhase.TaxiIn, t.TimeUtc);
     }
 
+    /// <summary>Airborne again: the flight isn't over, and the landing that counts is still to come.</summary>
+    private void ForgetLanding()
+    {
+        Report.LandingUtc = null;
+        Report.LandingVsFpm = null;
+        Report.LandingG = null;
+        Report.SimTouchdownFpm = null;
+    }
+
     private void TaxiIn(in Telemetry t)
     {
         if (!t.OnGround && t.AltAglFt > _rules.TouchAndGoAglFt)
         {
             Log(t.TimeUtc, "departed_again", "Took off again after landing");
+            ForgetLanding();
             _airCandidate = FlightPhase.Climb;
             _airCandidateSince = t.TimeUtc;
             SetPhase(FlightPhase.Climb, t.TimeUtc);
@@ -520,6 +543,9 @@ public sealed class FlightTracker
         if (t.GroundSpeedKts > _rules.TaxiStartKts)
         {
             _unloaded = TimeSpan.Zero;
+            Report.BlockOnUtc = null; // not parked after all
+            Report.Diverted = false;
+            Report.ActualArrivalIcao = null;
             SetPhase(FlightPhase.TaxiIn, t.TimeUtc);
             return;
         }

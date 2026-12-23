@@ -1,8 +1,7 @@
 <Application x:Class="KilicFly.App.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:c="clr-namespace:KilicFly.App.Controls"
-             StartupUri="MainWindow.xaml">
+             xmlns:c="clr-namespace:KilicFly.App.Controls">
     <Application.Resources>
         <!-- B612: the open typeface made for Airbus cockpit displays (SIL OFL, see Assets/Fonts/OFL.txt). -->
         <FontFamily x:Key="AppFont">pack://application:,,,/Assets/Fonts/#B612, Segoe UI</FontFamily>
@@ -96,7 +95,6 @@
             <Setter Property="Padding" Value="8,7"/>
             <Setter Property="FontSize" Value="14"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="CharacterCasing" Value="Upper"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
@@ -106,6 +104,32 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Text}"/></Trigger>
                             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- A choice in a list (the difficulty of a new career). The stock circle hides its white dot on some Windows themes. -->
+        <Style x:Key="Choice" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <DockPanel Background="Transparent">
+                            <Grid DockPanel.Dock="Left" Width="18" Height="18" Margin="0,1,10,0" VerticalAlignment="Top">
+                                <Ellipse x:Name="ring" Stroke="{StaticResource EdgeLit}" StrokeThickness="1.5"/>
+                                <Ellipse x:Name="dot" Width="9" Height="9" Fill="{StaticResource Accent}" Visibility="Hidden"/>
+                            </Grid>
+                            <ContentPresenter/>
+                        </DockPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="ring" Property="Stroke" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
+                            </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>

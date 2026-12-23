@@ -47,7 +47,7 @@ public sealed class FlightSession : IDisposable
         _sim.Connected += name =>
         {
             lock (_gate)
-                if (_tracker is { Interrupted: true } tr && !_finished) tr.SimRestarted = SimStartedAfter(tr.StoppedUtc);
+                if (_tracker is { Interrupted: true } tr && !_finished) tr.SimRestarted |= SimStartedAfter(tr.StoppedUtc);
             ConnectionChanged?.Invoke(true, name);
         };
         _sim.Disconnected += () =>
@@ -90,7 +90,12 @@ public sealed class FlightSession : IDisposable
 
     public FlightPhase? Phase { get { lock (_gate) return _tracker?.Phase; } }
 
-    public void Start() => _ = _sim.RunAsync(_cts.Token);
+    public void Start() => _sim.RunAsync(_cts.Token).ContinueWith(t =>
+    {
+        // Such as a missing or damaged SimConnect.dll: without this line the app would just say "Waiting for MSFS" forever.
+        App.Log("SimConnect", t.Exception);
+        Message?.Invoke($"The link to MSFS stopped: {t.Exception!.GetBaseException().Message} Restart KilicFly; if it happens again, run install.cmd.");
+    }, TaskContinuationOptions.OnlyOnFaulted);
 
     public bool SimConnected => _sim.IsConnected;
     public DateTime LastSimExceptionUtc => _sim.LastExceptionUtc;
@@ -252,9 +257,15 @@ public sealed class FlightSession : IDisposable
                 if (_tracker is { } tr && !_finished)
                 {
                     var before = tr.Phase;
+                    var wasOnHold = tr.Interrupted;
                     _resumedAfterSimRestart = tr.SimRestarted;
                     tr.Update(t);
                     if (!tr.Phase.IsFinal() && !tr.Interrupted && (tr.Phase != before || DateTime.UtcNow >= _nextSaveUtc)) SaveFlight();
+                    if (tr.Interrupted && !wasOnHold)
+                    {
+                        SaveFlight();
+                        Message?.Invoke("You left the flight in MSFS. It is saved here: load it again near where you stopped to carry on.");
+                    }
                     MaybeTriggerFailure(tr, t);
                     if (tr.Phase.IsFinal()) Complete(tr, t);
                 }
@@ -278,8 +289,8 @@ public sealed class FlightSession : IDisposable
     // Called with _gate held.
     private void MaybeTriggerFailure(FlightTracker tr, Telemetry t)
     {
-        if (_failure is not { } f || _failureActive || tr.Interrupted || !tr.Phase.IsAirborne() || tr.Report.TakeoffUtc is not { } off) return;
-        if ((t.TimeUtc - off).TotalMinutes < f.AfterAirMinutes) return;
+        if (_failure is not { } f || _failureActive || tr.Interrupted || !tr.Phase.IsAirborne() || tr.Report.TakeoffUtc is null) return;
+        if (tr.Report.MinutesSinceTakeoff(t.TimeUtc) < f.AfterAirMinutes) return;
         _failureActive = true;
         _sim.ToggleFailure(f.Kind);
         var e = new FlightEvent(t.TimeUtc, "failure", $"FAILURE: {f.Name}. Fly the aircraft, then land at the destination or divert.");

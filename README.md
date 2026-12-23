@@ -1,8 +1,7 @@
 # KilicFly
 
 A career mode for Microsoft Flight Simulator 2020 and 2024: jobs, money, hangar and logbook,
-scored from live SimConnect telemetry. This is the starter: the SimConnect link, the flight
-state machine, the scoring rules and the SQLite database, driven by a console probe.
+scored from live SimConnect telemetry. Windows desktop app (WPF) with a local SQLite database.
 
 ## Layout
 
@@ -14,7 +13,7 @@ state machine, the scoring rules and the SQLite database, driven by a console pr
 | `src/KilicFly.App` | Desktop app (WPF): job board, hangar, map, live flight bar, company, logbook, finance, career | all of the above |
 | `src/KilicFly.Probe` | Console app: live telemetry, CSV import, track and score a flight | all of the above |
 | `connector` | The KilicFly app for the MSFS 2024 tablet (JavaScript). `npm install && npm run build && npm test` | Node, only to change it |
-| `tests/KilicFly.Tests` | 15 tests: full flight, hard landing, bounce, diversion, teleport, rejected takeoff, import | Core, Data |
+| `tests/KilicFly.Tests` | Tests of the flight tracking, scoring, jobs, economy, company, recovery and import | Core, Data |
 
 
 ## Setup (once)

@@ -280,7 +280,7 @@
                                 <DataGridTextColumn Header="Landing" Binding="{Binding LandingVsFpm, StringFormat={}{0:F0} fpm, TargetNullValue=''}" Width="105"/>
                                 <DataGridTextColumn Header="Score" Binding="{Binding Score}" Width="75"/>
                                 <DataGridTextColumn Header="Pay" Binding="{Binding Payout, StringFormat={}{0:N0}, TargetNullValue=''}" Width="90"/>
-                                <DataGridTextColumn Header="Result" Binding="{Binding Result}" Width="110"/>
+                                <DataGridTextColumn Header="Result" Binding="{Binding ResultText}" SortMemberPath="Result" Width="110"/>
                             </DataGrid.Columns>
                         </DataGrid>
                 </Border>

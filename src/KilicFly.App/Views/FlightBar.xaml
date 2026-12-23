@@ -44,7 +44,7 @@
                 </StackPanel>
                 <DockPanel Style="{StaticResource OnlyInFlight}" VerticalAlignment="Center">
                     <TextBlock Text="{Binding Phase}" FontSize="20" FontWeight="Bold" Margin="0,0,16,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="{Binding WaitingFor}" ToolTip="{Binding WaitingFor}" Foreground="{StaticResource AccentText}" FontSize="14.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding WaitingFor}" Foreground="{StaticResource AccentText}" FontSize="14.5" VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="40"/>
                 </DockPanel>
             </DockPanel>
 
@@ -96,6 +96,14 @@
                             </StackPanel>
                         </UniformGrid>
                         <WrapPanel Margin="0,2,0,0">
+                            <WrapPanel.Style>
+                                <!-- Nothing is known before MSFS sends the first numbers, least of all that you are airborne. -->
+                                <Style TargetType="WrapPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Aircraft}" Value=""><Setter Property="Visibility" Value="Hidden"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </WrapPanel.Style>
                             <Border>
                                 <Border.Style>
                                     <Style TargetType="Border" BasedOn="{StaticResource Pill}">

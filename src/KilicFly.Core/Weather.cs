@@ -177,16 +177,21 @@ public static partial class Metars
         var intensity = code.StartsWith('+') ? "heavy " : code.StartsWith('-') ? "light " : "";
         var c = code.TrimStart('+', '-');
         var words = new List<string>();
-        foreach (var (k, v) in new[]
+        // Two letters at a time: TSGR is a thunderstorm with hail, and the SG in the middle isn't snow grains.
+        for (var i = 0; i + 1 < c.Length; i += 2)
+            if (WeatherWords.TryGetValue(c.Substring(i, 2), out var word)) words.Add(word);
+        return intensity + (words.Count > 0 ? string.Join(" ", words) : code);
+    }
+
+    private static readonly Dictionary<string, string> WeatherWords = new[]
                  {
                      ("VC", "nearby"), ("TS", "thunderstorm"), ("SH", "showers of"), ("FZ", "freezing"), ("BL", "blowing"), ("MI", "shallow"),
                      ("BC", "patches of"), ("DR", "drifting"), ("DZ", "drizzle"), ("RA", "rain"), ("SN", "snow"), ("SG", "snow grains"),
                      ("PL", "ice pellets"), ("GR", "hail"), ("GS", "small hail"), ("BR", "mist"), ("FG", "fog"), ("HZ", "haze"),
                      ("FU", "smoke"), ("DU", "dust"), ("SA", "sand"), ("SQ", "squalls"), ("UP", "precipitation"),
-                 })
-            if (c.Contains(k)) words.Add(v);
-        return intensity + (words.Count > 0 ? string.Join(" ", words) : code);
-    }
+                     ("PR", "partial"), ("IC", "ice crystals"), ("VA", "volcanic ash"), ("PY", "spray"), ("PO", "dust whirls"),
+                     ("FC", "funnel cloud"), ("SS", "sandstorm"), ("DS", "duststorm"),
+                 }.ToDictionary(x => x.Item1, x => x.Item2);
 
     private static double ParseSm(string s)
     {

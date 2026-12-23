@@ -95,7 +95,7 @@ public sealed class JobRepository(Database db)
             """
             SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, type AS Type, longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved
             FROM airports WHERE ident = @destIcao COLLATE NOCASE
-            """, new { destIcao });
+            """, new { destIcao = IcaoCode.Clean(destIcao) });
         if (row is null) return (0, $"Unknown airport: {destIcao}");
         var dest = row.ToAirport();
         if (JobGenerator.DestinationProblem(origin, dest, ac) is { } why) return (0, why);
@@ -134,19 +134,21 @@ public sealed class JobRepository(Database db)
     public IReadOnlyList<JobAirport> Candidates(AirportRef origin, double withinNm)
     {
         var dLat = withinNm / 60.0;
-        var dLon = dLat / Math.Max(0.1, Math.Cos(origin.Lat * Math.PI / 180));
+        // Meridians crowd together towards the poles, so measure the width at the far edge; past a pole every longitude counts.
+        var edge = Math.Abs(origin.Lat) + dLat;
+        var dlon = edge >= 85 ? 360 : dLat / Math.Cos(edge * Math.PI / 180);
         using var c = db.Open();
         return c.Query<CandidateRow>(
-            """
+            $"""
             SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, type AS Type,
                    longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved
             FROM airports
             WHERE type IN ('small_airport', 'medium_airport', 'large_airport')
               AND longest_rwy_ft IS NOT NULL
               AND name NOT LIKE '%Air Base%' AND name NOT LIKE '%Airbase%' AND name NOT LIKE '%Air Force%' AND name NOT LIKE '%Military%'
-              AND lat BETWEEN @minLat AND @maxLat AND lon BETWEEN @minLon AND @maxLon
+              AND lat BETWEEN @minLat AND @maxLat AND {Database.LonNear}
             """,
-            new { minLat = origin.Lat - dLat, maxLat = origin.Lat + dLat, minLon = origin.Lon - dLon, maxLon = origin.Lon + dLon })
+            new { minLat = origin.Lat - dLat, maxLat = origin.Lat + dLat, lon = origin.Lon, dlon })
             .Select(r => r.ToAirport())
             .ToList();
     }

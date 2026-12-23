@@ -277,7 +277,7 @@ public sealed class Database
         using var c = Open();
         return c.QueryFirstOrDefault<AirportRef>(
             "SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports WHERE ident = @icao COLLATE NOCASE",
-            new { icao });
+            new { icao = IcaoCode.Clean(icao) });
     }
 
     /// <summary>Open runways that have both threshold coordinates (many small fields have none).</summary>
@@ -309,25 +309,36 @@ public sealed class Database
         public double? WidthFt { get; set; }
     }
 
-    /// <summary>Nearest airport with a runway, used to name a diversion airport.</summary>
+    /// <summary>SQL for "lon is within @dlon degrees of @lon", also across the 180th meridian.</summary>
+    internal const string LonNear = "(ABS(lon - @lon) <= @dlon OR ABS(lon - @lon) >= 360 - @dlon)";
+
+    /// <summary>Nearest airport, used to name a diversion airport. Land airports go before seaplane bases.</summary>
     public AirportRef? NearestAirport(double lat, double lon, double withinNm = 5)
     {
         var deg = withinNm / 60.0 + 0.05;
         using var c = Open();
-        var candidates = c.Query<AirportRef>(
-            """
-            SELECT ident AS Icao, lat AS Lat, lon AS Lon FROM airports
-            WHERE lat BETWEEN @lat - @deg AND @lat + @deg
-              AND lon BETWEEN @lon - @dlon AND @lon + @dlon
+        var candidates = c.Query<NearRow>(
+            $"""
+            SELECT ident AS Icao, lat AS Lat, lon AS Lon, type = 'seaplane_base' AS Water FROM airports
+            WHERE lat BETWEEN @lat - @deg AND @lat + @deg AND {LonNear}
               AND type NOT IN ('heliport', 'balloonport')
             """,
             new { lat, lon, deg, dlon = deg / Math.Max(0.1, Math.Cos(lat * Math.PI / 180)) });
         return candidates
             .Select(a => (a, d: Geo.DistanceNm(lat, lon, a.Lat, a.Lon)))
             .Where(x => x.d <= withinNm)
-            .OrderBy(x => x.d)
-            .Select(x => x.a)
+            .OrderBy(x => x.a.Water)
+            .ThenBy(x => x.d)
+            .Select(x => new AirportRef(x.a.Icao, x.a.Lat, x.a.Lon))
             .FirstOrDefault();
+    }
+
+    private sealed class NearRow
+    {
+        public string Icao { get; set; } = "";
+        public double Lat { get; set; }
+        public double Lon { get; set; }
+        public long Water { get; set; }
     }
 
     public string? GetSetting(string key)
@@ -349,7 +360,7 @@ public sealed class Database
         using var c = Open();
         var a = c.QueryFirstOrDefault<AirportRow>(
             "SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, elevation_ft AS ElevationFt FROM airports WHERE ident = @icao COLLATE NOCASE",
-            new { icao });
+            new { icao = IcaoCode.Clean(icao) });
         return a is null ? null : new PlanAirport(a.Icao, a.Name, a.Lat, a.Lon, (int)(a.ElevationFt ?? 0), Runways(a.Icao));
     }
 
@@ -368,23 +379,33 @@ public sealed class Database
         return c.ExecuteScalar<long>("SELECT COUNT(*) FROM navaids");
     }
 
-    /// <summary>Navaids inside the box around two points (plus a margin), for route building.</summary>
+    /// <summary>Navaids inside the box around the shortest route between two points (plus a margin), for route building.</summary>
     public IReadOnlyList<Navaid> NavaidsBetween(double lat1, double lon1, double lat2, double lon2, double marginNm = 60)
     {
         var m = marginNm / 60.0;
-        var mLon = m / Math.Max(0.1, Math.Cos(Math.Max(Math.Abs(lat1), Math.Abs(lat2)) * Math.PI / 180));
+        // A long route bends towards the pole and may cross the 180th meridian, so follow it instead of its two ends.
+        var route = RouteMapView.GreatCircle(lat1, lon1, lat2, lon2);
+        double minLat = route.Min(p => p.Lat), maxLat = route.Max(p => p.Lat);
+        double at = lon1, west = lon1, east = lon1;
+        foreach (var (before, after) in route.Zip(route.Skip(1)))
+        {
+            at += RouteMapView.WrapLon(after.Lon - before.Lon);
+            west = Math.Min(west, at);
+            east = Math.Max(east, at);
+        }
+        var mLon = m / Math.Max(0.1, Math.Cos(Math.Max(Math.Abs(minLat), Math.Abs(maxLat)) * Math.PI / 180));
         using var c = Open();
         return c.Query<NavaidRow>(
-            """
+            $"""
             SELECT ident AS Ident, name AS Name, type AS Type, freq_khz AS FreqKhz, lat AS Lat, lon AS Lon,
                    mag_var_deg AS MagVar, COALESCE(usage, '') AS Usage, COALESCE(associated_airport, '') AS Airport
             FROM navaids
-            WHERE lat BETWEEN @minLat AND @maxLat AND lon BETWEEN @minLon AND @maxLon
+            WHERE lat BETWEEN @minLat AND @maxLat AND {LonNear}
             """,
             new
             {
-                minLat = Math.Min(lat1, lat2) - m, maxLat = Math.Max(lat1, lat2) + m,
-                minLon = Math.Min(lon1, lon2) - mLon, maxLon = Math.Max(lon1, lon2) + mLon,
+                minLat = minLat - m, maxLat = maxLat + m,
+                lon = RouteMapView.WrapLon((west + east) / 2), dlon = (east - west) / 2 + mLon,
             })
             .Select(n => new Navaid(n.Ident, n.Name, n.Type, n.Lat, n.Lon,
                 // MSFS needs the ICAO region; the associated airport's first two letters give it, except in the

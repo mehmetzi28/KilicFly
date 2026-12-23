@@ -52,12 +52,12 @@ public static class Failures
         return new FailurePlan(kind, 5 + rng.NextDouble() * (latest - 5));
     }
 
-    /// <summary>Extra pay for bringing the flight home despite a failure; diverting after one is not penalised.</summary>
+    /// <summary>Extra pay for bringing the flight home despite a failure; diverting after one pays 75 % instead of 25 %.</summary>
     public static Charge? Reward(FailurePlan failure, FlightPhase phase, bool diverted, int payout)
     {
         if (phase != FlightPhase.Completed || payout <= 0) return null;
         if (diverted)
-            return new Charge("bonus", -payout * 2, $"Diverted after a {failure.Name}: diversion penalty waived");
+            return new Charge("bonus", -payout * 2, $"Diverted after a {failure.Name}: 75 % of the pay instead of 25 %");
         return new Charge("bonus", -(int)(Math.Round(payout * HandledBonusShare / 10) * 10),
             $"Handled a {failure.Name}: {HandledBonusShare:P0} bonus");
     }

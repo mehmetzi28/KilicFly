@@ -39,11 +39,11 @@
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
                         <StackPanel>
                             <TextBlock Text="From (ICAO)" Style="{StaticResource Label}"/>
-                            <TextBox Text="{Binding Departure, UpdateSourceTrigger=PropertyChanged}" MaxLength="8"/>
+                            <TextBox Text="{Binding Departure, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" CharacterCasing="Upper"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="To (ICAO)" Style="{StaticResource Label}"/>
-                            <TextBox Text="{Binding Arrival, UpdateSourceTrigger=PropertyChanged}" MaxLength="8"/>
+                            <TextBox Text="{Binding Arrival, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" CharacterCasing="Upper"/>
                         </StackPanel>
                         <StackPanel Grid.Column="4">
                             <TextBlock Text="Payload (lb), optional" Style="{StaticResource Label}"/>
@@ -85,7 +85,7 @@
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Content="Import plan" Command="{Binding ImportSimBriefCommand}" Margin="8,0,0,0"
                                 ToolTip="Fetch your latest SimBrief plan: it fills the route, and Fly uses its fuel, payload and .PLN"/>
-                        <TextBox Text="{Binding SimBriefUser, UpdateSourceTrigger=PropertyChanged}" MaxLength="40" CharacterCasing="Normal"/>
+                        <TextBox Text="{Binding SimBriefUser, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
                     </DockPanel>
                     <TextBlock Text="MSFS 2024 tablet connector" Style="{StaticResource Label}" Margin="0,16,0,4"/>
                     <DockPanel>
