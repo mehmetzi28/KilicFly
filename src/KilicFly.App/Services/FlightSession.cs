@@ -81,6 +81,9 @@ public sealed class FlightSession : IDisposable
     /// <summary>An interrupted flight carries on; arg: its deadline, moved by the time it stood still.</summary>
     public event Action<DateTime?>? Resumed;
 
+    /// <summary>A stop of the mission in progress was done.</summary>
+    public event Action<StopResult>? StopDone;
+
     /// <summary>True while a flight waits for the aircraft to be back where it was.</summary>
     public bool Interrupted { get { lock (_gate) return !_finished && _tracker is { Interrupted: true }; } }
 
@@ -124,7 +127,7 @@ public sealed class FlightSession : IDisposable
             Track(new FlightTracker(plan));
             SaveFlight();
         }
-        Message?.Invoke($"Flight {plan.Departure.Icao} \u2192 {plan.Arrival.Icao} started. Park at {plan.Departure.Icao} with the parking brake set.");
+        Message?.Invoke($"{(plan.Mission is null ? $"Flight {plan.Departure.Icao} \u2192 {plan.Arrival.Icao}" : $"Mission from {plan.Departure.Icao}")} started. Park at {plan.Departure.Icao} with the parking brake set.");
     }
 
     /// <summary>Puts the flight that was in progress when KilicFly closed back on hold, until the sim shows the aircraft again.</summary>
@@ -195,6 +198,13 @@ public sealed class FlightSession : IDisposable
         {
             _logbook.AddEvent(flightId, e);
             Message?.Invoke(e.Detail);
+        };
+        tracker.StopDone += s =>
+        {
+            // The skydivers are gone, and so is their weight.
+            if (_plan?.Mission?.Stops[s.Index].Kind == StopKind.Drop && _context.Loadout is { } load)
+                _sim.ApplyLoadout(load with { PayloadLbs = 0, Pax = 0, FuelLbs = null });
+            StopDone?.Invoke(s);
         };
         tracker.TrackPoint += t => _logbook.AddTrackPoint(flightId, t);
         tracker.Resumed += lost =>

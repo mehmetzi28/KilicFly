@@ -10,11 +10,12 @@ public static partial class JobBoardView
 {
     /// <summary>
     /// The jobs of one kind (null for all) in the chosen order. Jobs to <paramref name="wanted"/>, the airport the
-    /// pilot asked for, come first.
+    /// pilot asked for, come first. <paramref name="missions"/> leaves only tours, skydiving and rescues.
     /// </summary>
-    public static IReadOnlyList<JobRow> Arrange(IEnumerable<JobRow> jobs, JobKind? kind, JobSort sort, string wanted = "")
+    public static IReadOnlyList<JobRow> Arrange(IEnumerable<JobRow> jobs, JobKind? kind, JobSort sort, string wanted = "",
+        bool missions = false)
     {
-        var first = jobs.Where(j => kind is null || j.JobKind == kind)
+        var first = jobs.Where(j => (kind is null || j.JobKind == kind) && (!missions || j.IsMission))
             .OrderByDescending(j => wanted.Length > 0 && j.Arr.Equals(wanted, StringComparison.OrdinalIgnoreCase));
         return (sort switch
         {
@@ -56,7 +57,13 @@ public static partial class JobBoardView
     {
         var pax = jobs.Sum(j => j.Pax);
         var parts = new List<string>();
-        if (jobs.Count == 1) parts.Add(ReadableDescription(jobs[0].Description));
+        if (jobs is [{ IsMission: true } m]) parts.Add(m.JobKind switch
+        {
+            JobKind.Skydiving => $"{pax} skydivers",
+            JobKind.Rescue => pax > 0 ? "1 observer" : "",
+            _ => Passengers(pax),
+        });
+        else if (jobs.Count == 1) parts.Add(ReadableDescription(jobs[0].Description));
         else
         {
             if (pax > 0) parts.Add(Passengers(pax));
@@ -74,6 +81,7 @@ public static partial class JobBoardView
     {
         if (job.Picked) return "";
         if (!job.CanFly) return job.Problem;
+        if (job.IsMission) return JobBundles.MissionAlone;
         if (aircraft is null) return "Rent or buy an aircraft first";
         return JobBundles.Problem(picked.Select(p => p.ToBundleItem()).ToList(), job.ToBundleItem(), aircraft) ?? "";
     }

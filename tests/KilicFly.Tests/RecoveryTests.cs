@@ -270,7 +270,7 @@ public class RecoveryTests
             Assert.InRange(j.PayloadLbs, 1, c172.MaxPayloadLbs);
         });
         jobs.EnsureBoard(from, c172, 1, 3); // a refresh keeps them
-        Assert.Equal(3, jobs.Board("LTBA").Count);
+        Assert.Equal(3, jobs.Board("LTBA").Count(j => !j.IsMission));
     }
 
     [Theory]

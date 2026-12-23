@@ -24,7 +24,8 @@ public sealed record FlightPlan(
     TimeSpan BoardingTime,
     TimeSpan UnloadingTime,
     DateTime? DeadlineUtc = null,
-    IReadOnlyList<RunwayRef>? DepartureRunways = null);
+    IReadOnlyList<RunwayRef>? DepartureRunways = null,
+    Mission? Mission = null);
 
 public sealed record PhaseChange(FlightPhase From, FlightPhase To, DateTime TimeUtc);
 
@@ -68,8 +69,17 @@ public sealed class FlightReport
     public bool Diverted { get; set; }
     public bool Crashed { get; set; }
 
-    /// <summary>True when the load reached its destination: finished there, and not by slewing or teleporting.</summary>
-    public bool Delivered(FlightPhase finalPhase) => finalPhase == FlightPhase.Completed && !Diverted && !SlewOrTeleport;
+    /// <summary>A mission's stops: how many there are, those done, and the seconds the current one has been held for.</summary>
+    public int StopsTotal { get; set; }
+    public List<StopResult> StopsDone { get; set; } = [];
+    public double StopSeconds { get; set; }
+
+    /// <summary>
+    /// True when the load reached its destination: finished there, and not by slewing or teleporting. A mission also
+    /// needs everything done that was asked for in the air.
+    /// </summary>
+    public bool Delivered(FlightPhase finalPhase) =>
+        finalPhase == FlightPhase.Completed && !Diverted && !SlewOrTeleport && StopsDone.Count >= StopsTotal;
 
     /// <summary>Minutes between block-off and block-on (and between takeoff and landing) when the flight stood still because the sim or KilicFly was closed.</summary>
     public double LostBlockMinutes { get; set; }

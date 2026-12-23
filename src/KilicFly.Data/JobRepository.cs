@@ -20,7 +20,7 @@ public sealed class JobRepository(Database db)
                    COALESCE(a.lat, 0) AS ArrLat, COALESCE(a.lon, 0) AS ArrLon,
                    COALESCE(a.longest_rwy_ft, 0) AS ArrRunwayFt, COALESCE(a.has_paved_rwy, 0) AS ArrPaved,
                    j.reward AS Reward, j.xp_reward AS Xp, j.time_limit_min AS TimeLimitMin, j.expires_utc AS ExpiresUtc,
-                   j.required_license AS License, j.status AS Status
+                   j.required_license AS License, j.status AS Status, j.mission AS MissionJson
             FROM jobs j LEFT JOIN airports a ON a.ident = j.arr_icao
             WHERE j.dep_icao = @icao COLLATE NOCASE AND j.status = 'available' AND j.expires_utc > datetime('now')
             ORDER BY j.reward DESC
@@ -34,7 +34,7 @@ public sealed class JobRepository(Database db)
             """
             SELECT id AS Id, kind AS Kind, dep_icao AS Dep, arr_icao AS Arr, distance_nm AS DistanceNm, payload_lbs AS PayloadLbs,
                    pax AS Pax, COALESCE(cargo_desc, '') AS Description, reward AS Reward, xp_reward AS Xp,
-                   time_limit_min AS TimeLimitMin, expires_utc AS ExpiresUtc, required_license AS License, status AS Status
+                   time_limit_min AS TimeLimitMin, expires_utc AS ExpiresUtc, required_license AS License, status AS Status, mission AS MissionJson
             FROM jobs WHERE id = @id
             """, new { id });
     }
@@ -59,7 +59,7 @@ public sealed class JobRepository(Database db)
         if (replaceMismatched) c.Execute(
             $"""
             DELETE FROM jobs WHERE dep_icao = @icao AND status = 'available'
-              AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range OR NOT {UsableRunway})
+              AND (required_license <> @lic OR payload_lbs > @payload OR pax > @seats OR distance_nm > @range OR (mission IS NULL AND NOT {UsableRunway}))
             """, fit);
         long have;
         if (replaceMismatched)
@@ -70,15 +70,26 @@ public sealed class JobRepository(Database db)
             // An AI pilot's aircraft: leave the player's offers alone and make sure a few fit this aircraft.
             have = c.ExecuteScalar<long>(
                 $"""
-                SELECT COUNT(*) FROM jobs WHERE dep_icao = @icao AND status = 'available' AND required_license = @lic
+                SELECT COUNT(*) FROM jobs WHERE dep_icao = @icao AND status = 'available' AND mission IS NULL AND required_license = @lic
                   AND payload_lbs <= @payload AND pax <= @seats AND distance_nm <= @range AND {UsableRunway}
                 """, fit);
             target = Math.Min(target, 6);
         }
-        if (have >= target) return 0;
-
-        var offers = JobGenerator.Generate(origin, Candidates(origin, ac.RangeNm * 0.8), ac, rank,
-            (int)(target - have), rng ?? Random.Shared, DateTime.UtcNow, payMultiplier);
+        rng ??= Random.Shared;
+        IReadOnlyList<JobAirport>? candidates = null;
+        IReadOnlyList<JobAirport> Nearby() => candidates ??= Candidates(origin, ac.RangeNm * 0.8);
+        var offers = new List<JobOffer>();
+        // The board always has one mission of each kind that suits the aircraft. AI pilots don't fly them.
+        if (replaceMismatched && MissionGenerator.Suits(ac))
+        {
+            var there = c.Query<string>("SELECT kind FROM jobs WHERE dep_icao = @icao AND status = 'available' AND mission IS NOT NULL", new { icao = origin.Icao }).ToHashSet();
+            var elevation = c.ExecuteScalar<long?>("SELECT elevation_ft FROM airports WHERE ident = @icao", new { icao = origin.Icao }) ?? 0;
+            foreach (var kind in MissionGenerator.Kinds.Where(k => !there.Contains(KindCode(k))))
+                if (MissionGenerator.Make(kind, origin, (int)elevation, Nearby(), ac, rank, rng, DateTime.UtcNow, payMultiplier) is { } m) offers.Add(m);
+        }
+        var more = target - have - offers.Count;
+        if (more > 0) offers.AddRange(JobGenerator.Generate(origin, Nearby(), ac, rank, (int)more, rng, DateTime.UtcNow, payMultiplier));
+        if (offers.Count == 0) return 0;
 
         Insert(c, offers);
         return offers.Count;
@@ -111,6 +122,8 @@ public sealed class JobRepository(Database db)
         return (offers.Count, null);
     }
 
+    private static string KindCode(JobKind kind) => kind.ToString().ToLowerInvariant();
+
     internal static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
     {
         using var tx = c.BeginTransaction();
@@ -118,13 +131,13 @@ public sealed class JobRepository(Database db)
             c.Execute(
                 """
                 INSERT INTO jobs(kind, dep_icao, arr_icao, distance_nm, pax, payload_lbs, cargo_desc, required_license,
-                                 min_rank, reward, xp_reward, time_limit_min, expires_utc)
+                                 min_rank, reward, xp_reward, time_limit_min, expires_utc, mission)
                 VALUES (@kind, @Dep, @Arr, @DistanceNm, @Pax, @PayloadLbs, @Description, @License,
-                        1, @Reward, @Xp, @TimeLimitMin, @expires)
+                        1, @Reward, @Xp, @TimeLimitMin, @expires, @mission)
                 """,
                 new
                 {
-                    kind = o.Kind.ToString().ToLowerInvariant(), o.Dep, o.Arr, o.DistanceNm, o.Pax, o.PayloadLbs, o.Description,
+                    kind = KindCode(o.Kind), mission = o.Mission?.ToJson(), o.Dep, o.Arr, o.DistanceNm, o.Pax, o.PayloadLbs, o.Description,
                     o.License, o.Reward, o.Xp, o.TimeLimitMin, expires = o.ExpiresUtc.ToString(SqlTime, CultureInfo.InvariantCulture),
                 }, tx);
         tx.Commit();
@@ -141,7 +154,7 @@ public sealed class JobRepository(Database db)
         return c.Query<CandidateRow>(
             $"""
             SELECT ident AS Icao, name AS Name, lat AS Lat, lon AS Lon, type AS Type,
-                   longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved
+                   longest_rwy_ft AS LongestRunwayFt, has_paved_rwy AS Paved, COALESCE(municipality, '') AS Town
             FROM airports
             WHERE type IN ('small_airport', 'medium_airport', 'large_airport')
               AND longest_rwy_ft IS NOT NULL
@@ -202,8 +215,9 @@ public sealed class JobRepository(Database db)
         public string Type { get; set; } = "";
         public long? LongestRunwayFt { get; set; }
         public long Paved { get; set; }
+        public string Town { get; set; } = "";
 
-        public JobAirport ToAirport() => new(Icao, Name, Lat, Lon, Type, (int?)LongestRunwayFt, Paved != 0);
+        public JobAirport ToAirport() => new(Icao, Name, Lat, Lon, Type, (int?)LongestRunwayFt, Paved != 0, Town.Trim());
     }
 }
 
@@ -245,7 +259,7 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
         foreach (var n in names) PropertyChanged?.Invoke(this, new(n));
     }
 
-    public BundleItem ToBundleItem() => new(Id, Dep, Arr, DistanceNm, (int)PayloadLbs, (int)Pax, License, TimeLimitMin);
+    public BundleItem ToBundleItem() => new(Id, Dep, Arr, DistanceNm, (int)PayloadLbs, (int)Pax, License, TimeLimitMin, IsMission);
 
     public long Id { get; set; }
     public string Kind { get; set; } = "";
@@ -269,16 +283,26 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
     public string License { get; set; } = "";
     public string Status { get; set; } = "";
 
+    public string? MissionJson { get; set; }
+    private Mission? _mission;
+    /// <summary>What to do in the air on a tour, skydiving drop or rescue; null for other jobs.</summary>
+    public Mission? Mission => _mission ??= Mission.FromJson(MissionJson);
+    public bool IsMission => Mission.IsMission(JobKind);
+
     /// <summary>Why the pilot can't fly this job now (set by the app), empty if they can.</summary>
     public string Problem { get; set; } = "";
     public bool CanFly => Problem.Length == 0;
 
     public JobKind JobKind => Enum.TryParse<JobKind>(Kind, true, out var k) ? k : JobKind.Cargo;
-    public string KindText => JobKind switch
+    public string KindText => KindName(JobKind);
+    public static string KindName(JobKind kind) => kind switch
     {
         JobKind.Charter => "Charter",
         JobKind.Bush => "Bush",
         JobKind.Medical => "Medical",
+        JobKind.Sightseeing => "Sightseeing tour",
+        JobKind.Skydiving => "Skydiving",
+        JobKind.Rescue => "Search and rescue",
         _ => "Cargo",
     };
     /// <summary>Destination weather and its extra pay (set by the app after a METAR fetch).</summary>
@@ -296,11 +320,12 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
     }
 
     // Wording for the job cards.
-    public string Title => ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
+    public string Title => IsMission ? KindText : ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
     /// <summary>The real airline flight this job is, if it is one.</summary>
     public AirlineFlight? Airline { get; set; }
-    public string WhatText => $"{(Airline is { } f ? $"{f.Airline} {f.Name}" : KindText)}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
-    public string PlaceText => $"{Arr}, {DistanceNm:F0} nm";
+    public string WhatText => IsMission ? Description : $"{(Airline is { } f ? $"{f.Airline} {f.Name}" : KindText)}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
+    public string PlaceText => JobKind == JobKind.Skydiving ? "Near the airport and back"
+        : IsMission ? $"Round trip, {DistanceNm:F0} nm" : $"{Arr}, {DistanceNm:F0} nm";
     public bool HasLimit => TimeLimitMin is not null;
     /// <summary>The time limit in this career mode, in minutes.</summary>
     public double? LimitMinutes => TimeLimitMin * DeadlineFactor;

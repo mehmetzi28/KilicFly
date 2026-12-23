@@ -26,7 +26,8 @@ public sealed record FlightPlanModel(
     IReadOnlyList<PlanWaypoint> Waypoints, // airport, enroute navaids, airport
     double DirectNm,
     double RouteNm,
-    int EteMinutes)
+    int EteMinutes,
+    bool Vfr = false)
 {
     public string AltitudeText => CruiseAltFt >= 18_000 ? $"FL{CruiseAltFt / 100:000}" : $"{CruiseAltFt:N0} ft";
 
@@ -161,8 +162,9 @@ public static class FlightPlanner
         return route;
     }
 
-    public static FlightPlanModel Build(PlanAirport dep, PlanAirport arr, AircraftType? type, IEnumerable<Navaid> navaids)
+    public static FlightPlanModel Build(PlanAirport dep, PlanAirport arr, AircraftType? type, IEnumerable<Navaid> navaids, Mission? mission = null)
     {
+        if (mission is not null) return BuildMission(dep, type, mission);
         var direct = Geo.DistanceNm(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
         var course = Geo.BearingDeg(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
         var alt = CruiseAltitude(type, direct, course, dep.ElevationFt, arr.ElevationFt);
@@ -184,6 +186,23 @@ public static class FlightPlanner
         return new FlightPlanModel(dep, arr, depRwy, arrRwy, alt, routeType, points, direct, routeNm, ete);
     }
 
+    /// <summary>A visual flight from an airport past the mission's places and back.</summary>
+    private static FlightPlanModel BuildMission(PlanAirport home, AircraftType? type, Mission mission)
+    {
+        var places = mission.PlanPoints;
+        var route = places.Select(p => (p.Lat, p.Lon)).Prepend((home.Lat, home.Lon)).Append((home.Lat, home.Lon)).ToList();
+        var nm = route.Zip(route.Skip(1), (a, b) => Geo.DistanceNm(a.Item1, a.Item2, b.Item1, b.Item2)).Sum();
+        var outbound = Geo.BearingDeg(home.Lat, home.Lon, places[0].Lat, places[0].Lon);
+        var alt = mission.Kind == JobKind.Skydiving ? (int)Math.Ceiling((home.ElevationFt + mission.DropAglFt) / 500.0) * 500
+            : CruiseAltitude(type, nm / (places.Count + 1), outbound, home.ElevationFt, home.ElevationFt);
+        var points = new List<PlanWaypoint> { new(home.Icao, "Airport", home.Lat, home.Lon, null, home.ElevationFt, home.Name) };
+        points.AddRange(places.Select((p, i) => new PlanWaypoint($"STOP{i + 1}", "User", p.Lat, p.Lon, null, alt, p.Icao)));
+        points.Add(points[0]);
+        var minutes = (int)Math.Round(nm / Math.Max(60, type?.CruiseKts ?? 110) * 60 + 12);
+        return new FlightPlanModel(home, home, BestRunwayEnd(home, outbound),
+            BestRunwayEnd(home, Geo.BearingDeg(places[^1].Lat, places[^1].Lon, home.Lat, home.Lon)), alt, "Direct", points, 0, nm, minutes, Vfr: true);
+    }
+
     // ---------- the .PLN file ----------
 
     /// <summary>The plan as an MSFS (AceXML) flight plan file, which both MSFS 2020 and 2024 open.</summary>
@@ -195,7 +214,7 @@ public static class FlightPlanner
         sb.AppendLine("    <Descr>AceXML Document</Descr>");
         sb.AppendLine("    <FlightPlan.FlightPlan>");
         Tag(sb, 2, "Title", $"{p.Departure.Icao} to {p.Arrival.Icao}");
-        Tag(sb, 2, "FPType", "IFR");
+        Tag(sb, 2, "FPType", p.Vfr ? "VFR" : "IFR");
         Tag(sb, 2, "RouteType", p.RouteType);
         Tag(sb, 2, "CruisingAlt", p.CruiseAltFt.ToString("F3", CultureInfo.InvariantCulture));
         Tag(sb, 2, "DepartureID", p.Departure.Icao);

@@ -61,6 +61,7 @@ public sealed class CompanyOperations(Database db)
                 var rep = _reputation.Get(pilotId, origin.Icao);
                 _jobs.EnsureBoard(origin, type.AsClass(), rank, Reputation.BoardSize(rep), rng, Reputation.PayMultiplier(rep) * mode.PayFactor, replaceMismatched: false);
                 var job = _jobs.Board(origin.Icao)
+                    .Where(j => !j.IsMission)
                     .Where(j => j.TimeLimitMin is null) // AI pilots leave deadline work to you
                     .Where(j => j.RunwayFits(type))
                     .Where(j => HangarRules.JobProblem(type, (int)j.PayloadLbs, (int)j.Pax, j.DistanceNm, j.License) is null)

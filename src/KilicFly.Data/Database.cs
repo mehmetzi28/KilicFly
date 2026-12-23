@@ -8,7 +8,7 @@ namespace KilicFly.Data;
 /// <summary>Opens (and on first run creates) the local KilicFly database.</summary>
 public sealed class Database
 {
-    public const int SchemaVersion = 15;
+    public const int SchemaVersion = 16;
 
     public Database(string? path = null)
     {
@@ -71,6 +71,29 @@ public sealed class Database
     {
         if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = @column", new { column }, tx) == 0)
             c.Execute($"ALTER TABLE {table} ADD COLUMN {column} {definition}", transaction: tx);
+    }
+
+    /// <summary>
+    /// Takes the fixed list of kinds off the jobs table. SQLite can't change a CHECK, so the table is copied without it,
+    /// the way sqlite.org/lang_altertable.html describes. It all happens or none of it does.
+    /// </summary>
+    private static void FreeJobKinds(SqliteConnection c)
+    {
+        var old = c.ExecuteScalar<string>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs'")!;
+        var sql = System.Text.RegularExpressions.Regex.Replace(old, @"\s*CHECK\s*\(\s*kind\s+IN\s*\([^)]*\)\s*\)", "");
+        if (sql == old) return;
+        sql = System.Text.RegularExpressions.Regex.Replace(sql, @"^CREATE TABLE\s+""?jobs""?", "CREATE TABLE jobs_new");
+        c.Execute("PRAGMA foreign_keys = OFF"); // has no effect inside a transaction; other tables point at jobs
+        try
+        {
+            using var tx = c.BeginTransaction();
+            var indexes = c.Query<string>("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'jobs' AND sql IS NOT NULL", transaction: tx).ToList();
+            c.Execute(sql, transaction: tx);
+            c.Execute("INSERT INTO jobs_new SELECT * FROM jobs; DROP TABLE jobs; ALTER TABLE jobs_new RENAME TO jobs", transaction: tx);
+            foreach (var index in indexes) c.Execute(index, transaction: tx);
+            tx.Commit();
+        }
+        finally { c.Execute("PRAGMA foreign_keys = ON"); }
     }
 
     private static void Migrate(SqliteConnection c, long current)
@@ -263,6 +286,12 @@ public sealed class Database
                     state     TEXT NOT NULL
                 )
                 """);
+        }
+        if (current < 16)
+        {
+            // v16: missions (tours, skydiving, search and rescue), which are new kinds of job with their own data.
+            AddColumn(c, "jobs", "mission", "TEXT");
+            FreeJobKinds(c);
         }
         c.Execute("DELETE FROM schema_version; INSERT INTO schema_version(version) VALUES (@v)", new { v = SchemaVersion });
     }

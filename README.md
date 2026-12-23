@@ -54,8 +54,21 @@ bottom then says what to do next.
 
 The job board has up to five real airline flights that suit your aircraft (filter: **Airline**), paid like any other job.
 **Real airline flights** at the bottom lists all of them; **Take job and plan it** puts one on the board. Press
-**SimBrief** on a job and it opens in the browser with the flight filled in; choose a route there (real-world ones are marked) and press Generate. KilicFly checks every 10 seconds for
+**SimBrief** on a job and it opens in the browser with the flight filled in; choose a route there (real-world ones are
+marked) and press Generate. KilicFly checks every 10 seconds for
 20 minutes and imports the plan by itself, then **Send plan to MSFS** sends it. You need a free SimBrief account.
+
+### Missions
+
+For single, twin and turboprop aircraft, the board also has missions that end where they began (`Missions.cs`):
+
+- **Sightseeing tour**: pass each sight within 1 nm, 1,000 to 5,000 ft above ground, in any order.
+- **Skydiving**: climb to the jump height, slow down and fly straight over the drop zone.
+- **Search and rescue** (from Private Pilot): search the circled area below 2,500 ft with the help of the emergency
+  beacon's signal, then circle over the place for two and a half minutes.
+
+Precise flying earns full pay, sloppier flying down to 60 % of a part's share, and Casual mode takes half as much off.
+The sights come from Wikidata (CC0, `Landmarks.cs`) and from towns with a small airfield.
 
 ### Flight plans in MSFS 2024
 
