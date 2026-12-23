@@ -12,7 +12,8 @@ public sealed record JobFact(string Label, string Value, string Level = "");
 /// <summary>The Job board tab: the list with its filters, the chosen job (or the jobs added together) and the route map.</summary>
 public sealed partial class MainViewModel
 {
-    public string[] KindFilters { get; } = ["All", "Cargo", "Charter", "Medical", "Bush", MissionFilter];
+    public string[] KindFilters { get; } = ["All", "Cargo", "Charter", "Medical", "Bush", AirlineKind, MissionFilter];
+    private const string AirlineKind = "Airline"; // real airline flights, whatever they carry
     private const string MissionFilter = "Missions"; // every kind that is done in the air
     public string[] SortChoices { get; } = ["Best pay", "Nearest", "Expiring soon"];
 
@@ -68,7 +69,7 @@ public sealed partial class MainViewModel
     private void ArrangeBoard()
     {
         JobKind? kind = Enum.TryParse<JobKind>(KindFilter, out var k) ? k : null;
-        var shown = JobBoardView.Arrange(Jobs, kind, (JobSort)Math.Clamp(SortIndex, 0, SortChoices.Length - 1), _wanted, missions: KindFilter == MissionFilter);
+        var shown = JobBoardView.Arrange(KindFilter == AirlineKind ? Jobs.Where(j => j.Airline is not null) : Jobs, kind, (JobSort)Math.Clamp(SortIndex, 0, SortChoices.Length - 1), _wanted, missions: KindFilter == MissionFilter);
         _arranging = true;
         if (!BoardJobs.SequenceEqual(shown))
         {
@@ -130,6 +131,7 @@ public sealed partial class MainViewModel
         var course = !job.IsMission && MapOrigin is { } o && HasPlace(job) ? $", heading {Heading(Geo.BearingDeg(o.Lat, o.Lon, job.ArrLat, job.ArrLon))}\u00b0" : "";
         JobFacts.Add(new("Distance", $"{(job.IsMission ? "about " : "")}{job.DistanceNm:F0} nm{course}{(job.JobKind == JobKind.Skydiving ? " with the climb" : "")}"));
         if (type is { CruiseKts: > 0 } t) JobFacts.Add(new("Flight time", $"about {JobBoardView.Duration(Math.Max(5, Math.Round(job.DistanceNm / t.CruiseKts * 12) * 5))}"));
+        if (job.Airline is { } flight) JobFacts.Add(new("Real flight", $"{flight.Airline} {flight.Name}"));
         JobFacts.Add(new("On board", JobBoardView.OnBoard(group, type?.MaxPayloadLbs)));
         JobFacts.Add(new("Experience", $"{group.Sum(j => j.Xp):N0} XP"));
         if (_weather.CachedMetar(job.Arr) is { } m)
@@ -162,7 +164,7 @@ public sealed partial class MainViewModel
     private Task WeatherSelected() => SelectedJob is { } j ? ShowBriefingAsync(j.Dep, j.Arr) : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(CanSimBrief))]
-    private void SimBriefSelected() => OpenSimBrief(SelectedGroup);
+    private Task SimBriefSelected() => OpenSimBrief(SelectedGroup);
 
     /// <summary>A click on the map: chooses the first listed job to that airport, or the next one when it is chosen already.</summary>
     [RelayCommand]

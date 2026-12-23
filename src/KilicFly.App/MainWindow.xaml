@@ -141,7 +141,7 @@
     <Grid>
         <DockPanel>
             <views:FlightBar DockPanel.Dock="Bottom"/>
-            <TabControl>
+            <TabControl SelectedIndex="{Binding TabIndex}">
                 <TabItem Header="Job board">
                 <views:JobBoardTab/>
                 </TabItem>

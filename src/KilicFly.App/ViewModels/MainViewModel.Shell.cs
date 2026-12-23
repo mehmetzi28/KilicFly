@@ -3,7 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace KilicFly.App.ViewModels;
 
-/// <summary>What surrounds the tabs: the top bar, the flight bar at the bottom, and the free flight and options cards.</summary>
+/// <summary>What surrounds the tabs: the top bar, the flight bar at the bottom, and the cards over the window.</summary>
 public sealed partial class MainViewModel
 {
     [ObservableProperty] private string _rankLine = "";
@@ -26,6 +26,7 @@ public sealed partial class MainViewModel
     [RelayCommand(CanExecute = nameof(CanOpenFreeFlight))]
     private void OpenFreeFlight()
     {
+        CloseCard();
         CardMessage = "";
         if (Departure.Trim().Length == 0) Departure = CurrentAirport;
         FreeFlightOpen = true;
@@ -40,7 +41,7 @@ public sealed partial class MainViewModel
     }
 
     [RelayCommand]
-    private void CloseCard() => FreeFlightOpen = OptionsOpen = false;
+    private void CloseCard() => FreeFlightOpen = OptionsOpen = AirlineOpen = false;
 
     partial void OnFlightActiveChanged(bool value)
     {
@@ -49,6 +50,7 @@ public sealed partial class MainViewModel
         if (value) CloseCard();
         OnPropertyChanged(nameof(FlightBarButton));
         OpenFreeFlightCommand.NotifyCanExecuteChanged();
+        OpenAirlineFlightsCommand.NotifyCanExecuteChanged();
         ShowSelection();
     }
 
@@ -56,5 +58,6 @@ public sealed partial class MainViewModel
     {
         NotifyHangarCommands();
         OpenFreeFlightCommand.NotifyCanExecuteChanged();
+        OpenAirlineFlightsCommand.NotifyCanExecuteChanged();
     }
 }

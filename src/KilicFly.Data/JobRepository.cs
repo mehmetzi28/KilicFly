@@ -124,7 +124,7 @@ public sealed class JobRepository(Database db)
 
     private static string KindCode(JobKind kind) => kind.ToString().ToLowerInvariant();
 
-    private static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
+    internal static void Insert(Microsoft.Data.Sqlite.SqliteConnection c, IReadOnlyList<JobOffer> offers)
     {
         using var tx = c.BeginTransaction();
         foreach (var o in offers)
@@ -321,7 +321,9 @@ public sealed class JobRow : System.ComponentModel.INotifyPropertyChanged
 
     // Wording for the job cards.
     public string Title => IsMission ? KindText : ArrName.Length > 0 ? JobBoardView.ShortAirportName(ArrName) : Arr;
-    public string WhatText => IsMission ? Description : $"{KindText}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
+    /// <summary>The real airline flight this job is, if it is one.</summary>
+    public AirlineFlight? Airline { get; set; }
+    public string WhatText => IsMission ? Description : $"{(Airline is { } f ? $"{f.Airline} {f.Name}" : KindText)}: {JobBoardView.ReadableDescription(Description)}, {PayloadLbs:N0} lb";
     public string PlaceText => JobKind == JobKind.Skydiving ? "Near the airport and back"
         : IsMission ? $"Round trip, {DistanceNm:F0} nm" : $"{Arr}, {DistanceNm:F0} nm";
     public bool HasLimit => TimeLimitMin is not null;

@@ -30,15 +30,26 @@ public static class SimBrief
         return $"https://www.simbrief.com/api/xml.fetcher.php?{key}={Uri.EscapeDataString(u)}&json=1";
     }
 
-    /// <summary>Opens SimBrief's dispatch page with the job filled in (route, aircraft, passengers or cargo).</summary>
-    public static string DispatchUrl(string orig, string dest, string? aircraftIcao, int pax, double cargoLbs)
+    /// <summary>Opens SimBrief's dispatch page with the job filled in (airports, aircraft, passengers or cargo, and the airline flight if it is one).</summary>
+    public static string DispatchUrl(string orig, string dest, string? aircraftIcao, int pax, double cargoLbs,
+        string? airlineIcao = null, string? flightNumber = null, string? callsign = null)
     {
         var q = new List<string> { $"orig={orig}", $"dest={dest}", "units=LBS" };
         if (!string.IsNullOrWhiteSpace(aircraftIcao)) q.Add($"type={Uri.EscapeDataString(aircraftIcao)}");
         if (pax > 0) q.Add($"pax={pax}");
         if (cargoLbs > 0) q.Add("cargo=" + (cargoLbs / 1000).ToString("0.###", CultureInfo.InvariantCulture)); // SimBrief wants thousands
+        if (!string.IsNullOrWhiteSpace(airlineIcao)) q.Add($"airline={Uri.EscapeDataString(airlineIcao)}");
+        if (!string.IsNullOrWhiteSpace(flightNumber)) q.Add($"fltnum={Uri.EscapeDataString(flightNumber)}");
+        if (!string.IsNullOrWhiteSpace(callsign)) q.Add($"callsign={Uri.EscapeDataString(callsign)}");
         return "https://dispatch.simbrief.com/options/custom?" + string.Join("&", q);
     }
+
+    /// <summary>
+    /// True when a plan is the one the pilot just generated: for this route, and newer than their latest plan from
+    /// before (null when they had none).
+    /// </summary>
+    public static bool IsNewPlan(SimBriefPlan plan, string dep, string arr, DateTime? before) =>
+        plan.Matches(dep, arr) && (before is null || plan.GeneratedUtc > before);
 
     /// <summary>Parses the JSON from <see cref="LatestPlanUrl"/>. Throws <see cref="FormatException"/> with SimBrief's own message on errors.</summary>
     public static SimBriefPlan Parse(string json)

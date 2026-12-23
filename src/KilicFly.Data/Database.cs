@@ -38,6 +38,7 @@ public sealed class Database
         var current = c.ExecuteScalar<long?>(
             "SELECT version FROM schema_version LIMIT 1") ?? 0;
         if (current < SchemaVersion) Migrate(c, current);
+        AirlineJobs.CreateTable(c);
         SyncCatalog(c);
     }
 

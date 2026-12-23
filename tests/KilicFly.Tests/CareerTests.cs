@@ -57,6 +57,19 @@ public class SimBriefTests
         Assert.Contains("orig=LTBA", d);
         Assert.Contains("type=C172", d);
         Assert.Contains("cargo=0.45", d);
+        Assert.DoesNotContain("airline=", d);
+        Assert.Contains("airline=THY&fltnum=1&callsign=THY1", SimBrief.DispatchUrl("LTFM", "KJFK", "B77W", 0, 0, "THY", "1", "THY1"));
+    }
+
+    [Fact]
+    public void Only_a_plan_made_after_opening_SimBrief_is_imported_by_itself()
+    {
+        var plan = SimBrief.Parse(Sample);
+        var made = plan.GeneratedUtc!.Value;
+        Assert.True(SimBrief.IsNewPlan(plan, "LTFM", "LTAC", null));
+        Assert.True(SimBrief.IsNewPlan(plan, "ltfm", "LTAC", made.AddMinutes(-5)));
+        Assert.False(SimBrief.IsNewPlan(plan, "LTFM", "LTAC", made)); // the old plan for the same route
+        Assert.False(SimBrief.IsNewPlan(plan, "LTFM", "LTAI", null));
     }
 }
 
