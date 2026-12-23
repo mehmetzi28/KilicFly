@@ -153,7 +153,7 @@ public static class JobGenerator
 
     /// <summary>Pay for a job over a distance. <paramref name="load"/> is how full the aircraft is, 0 to 1.</summary>
     public static int Reward(JobKind kind, double nm, double load, AircraftClass ac, int rank, double multiplier) =>
-        Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * KindMultiplier(kind) * (1 + 0.05 * (Math.Max(1, rank) - 1)) * CapacityMultiplier(ac) * multiplier);
+        Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * KindMultiplier(kind) * (1 + 0.05 * (Math.Max(1, rank) - 1)) * CapacityMultiplier(ac) * SmallPlaneMultiplier(ac) * multiplier);
 
     public static int Xp(JobKind kind, double nm, double multiplier = 1) => (int)Math.Round((30 + nm * 0.8) * KindMultiplier(kind) * multiplier);
 
@@ -205,6 +205,18 @@ public static class JobGenerator
     /// C172-sized load (800 lb), about 19x for an A320 or 737, so every class stays profitable after rent.
     /// </summary>
     public static double CapacityMultiplier(AircraftClass ac) => Math.Pow(Math.Max(200, ac.MaxPayloadLbs) / 800.0, 0.75);
+
+    /// <summary>
+    /// Extra pay for propeller aircraft, so an early career gets going faster. It shrinks as the aircraft grow, to keep
+    /// moving up worthwhile, and jets and airliners get none.
+    /// </summary>
+    public static double SmallPlaneMultiplier(AircraftClass ac) => ac.License switch
+    {
+        "SEP" => 2.0,
+        "MEP" => 1.75,
+        "TP" => 1.4,
+        _ => 1.0,
+    };
 
     public static double KindMultiplier(JobKind kind) => kind switch
     {
