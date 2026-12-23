@@ -74,51 +74,39 @@ public static class Dialogs
         return w.ShowDialog() == true && box.Text.Trim().Length > 0 ? box.Text.Trim() : null;
     }
 
-    /// <summary>The new-career form: name, home airport and difficulty. <paramref name="airportExists"/> checks the ICAO code.</summary>
-    public static (string Name, string Home, GameMode Mode)? NewCareer(string defaultName, string defaultHome, Func<string, bool> airportExists, bool canCancel)
+    /// <summary>The new-career form: name, home airport, starting license and difficulty. <paramref name="airportExists"/> checks the ICAO code.</summary>
+    public static (string Name, string Home, GameMode Mode, CareerStart Start)? NewCareer(string defaultName, string defaultHome, Func<string, bool> airportExists, bool canCancel)
     {
         var w = MakeWindow("KilicFly: new career", 520);
         var name = new TextBox { Text = defaultName, MaxLength = 40 };
         var home = new TextBox { Text = defaultHome, MaxLength = 8, CharacterCasing = CharacterCasing.Upper };
         var error = new TextBlock { Foreground = (Brush)Application.Current.FindResource("Bad"), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
-        var panel = new StackPanel { Margin = new Thickness(20) };
+        var panel = new StackPanel { Margin = new Thickness(20, 20, 20, 0) };
         panel.Children.Add(new TextBlock { Text = "Start your career", FontSize = 20, FontWeight = FontWeights.SemiBold });
         panel.Children.Add(Label("Pilot name"));
         panel.Children.Add(name);
         panel.Children.Add(Label("Home airport (ICAO)"));
         panel.Children.Add(home);
+        panel.Children.Add(Label("Starting license"));
+        var starts = AddChoices(panel, "start", CareerStarts.All, CareerStarts.Beginner, s => (s.Name, s.Description));
         panel.Children.Add(Label("Difficulty (can't be changed later)"));
-
-        var choices = new List<(RadioButton Button, GameMode Mode)>();
-        foreach (var m in GameModes.All)
-        {
-            var rb = new RadioButton
-            {
-                GroupName = "mode",
-                IsChecked = m.Id == Difficulty.Normal,
-                Margin = new Thickness(0, 6, 0, 0),
-                Style = (Style)Application.Current.FindResource("Choice"),
-                Content = new StackPanel
-                {
-                    Children =
-                    {
-                        new TextBlock { Text = m.Name, FontWeight = FontWeights.SemiBold },
-                        new TextBlock { Text = m.Description, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Left,
-                                        Foreground = (Brush)Application.Current.FindResource("Muted") },
-                    },
-                },
-            };
-            choices.Add((rb, m));
-            panel.Children.Add(rb);
-        }
-        panel.Children.Add(error);
+        var modes = AddChoices(panel, "mode", GameModes.All, GameModes.Normal, m => (m.Name, m.Description));
 
         var start = new Button { Content = "Start career", Style = Primary, IsDefault = true, Padding = new Thickness(18, 5, 18, 5), Margin = new Thickness(0, 0, 8, 0) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
         buttons.Children.Add(start);
         if (canCancel) buttons.Children.Add(new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(12, 5, 12, 5) });
-        panel.Children.Add(buttons);
-        w.Content = panel;
+
+        // On a small or strongly scaled screen the choices scroll, and the error and the buttons stay in view.
+        var footer = new StackPanel { Margin = new Thickness(20, 0, 20, 20) };
+        footer.Children.Add(error);
+        footer.Children.Add(buttons);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        var layout = new DockPanel();
+        layout.Children.Add(footer);
+        layout.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        w.Content = layout;
+        w.MaxHeight = SystemParameters.WorkArea.Height;
 
         start.Click += (_, _) =>
         {
@@ -128,6 +116,37 @@ public static class Dialogs
         };
         w.Loaded += (_, _) => { name.Focus(); name.SelectAll(); };
         if (w.ShowDialog() != true) return null;
-        return (name.Text.Trim(), IcaoCode.Clean(home.Text), choices.First(c => c.Button.IsChecked == true).Mode);
+        return (name.Text.Trim(), IcaoCode.Clean(home.Text), Chosen(modes), Chosen(starts));
     }
+
+    /// <summary>Adds one radio button per item, each with a title and an explanation.</summary>
+    private static List<(RadioButton Button, T Item)> AddChoices<T>(Panel panel, string group, IEnumerable<T> items, T selected, Func<T, (string Title, string Text)> describe)
+    {
+        var choices = new List<(RadioButton Button, T Item)>();
+        foreach (var item in items)
+        {
+            var (title, text) = describe(item);
+            var rb = new RadioButton
+            {
+                GroupName = group,
+                IsChecked = ReferenceEquals(item, selected),
+                Margin = new Thickness(0, 6, 0, 0),
+                Style = (Style)Application.Current.FindResource("Choice"),
+                Content = new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = title, FontWeight = FontWeights.SemiBold },
+                        new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxWidth = 440, HorizontalAlignment = HorizontalAlignment.Left,
+                                        Foreground = (Brush)Application.Current.FindResource("Muted") },
+                    },
+                },
+            };
+            choices.Add((rb, item));
+            panel.Children.Add(rb);
+        }
+        return choices;
+    }
+
+    private static T Chosen<T>(List<(RadioButton Button, T Item)> choices) => choices.First(c => c.Button.IsChecked == true).Item;
 }
