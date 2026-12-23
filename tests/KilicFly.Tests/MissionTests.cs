@@ -14,6 +14,7 @@ public class MissionTests
     [
         new("LTBX", "Samandira", 40.9931, 29.2165, "small_airport", 3_200, true, "Istanbul"),
         new("XGRS", "Grass strip", 41.4, 29.5, "small_airport", 1_900, false, "Sile"),
+        new("XBSH", "Bush Strip", 41.3, 28.2, "small_airport", 2_550, false, ""),
         new("XHZF", "Hezarfen", 41.1036, 28.5486, "small_airport", 3_000, true, "Hezarfen"),
     ];
 
@@ -34,7 +35,7 @@ public class MissionTests
             for (var seed = 0; seed < 25; seed++)
             {
                 var o = Make(kind, icao, seed);
-                if (o is null) { Assert.True(kind == JobKind.Skydiving && type.Seats < 2, $"no {kind} for {type.Name}"); continue; }
+                if (o is null) { Assert.True(kind == JobKind.Skydiving && type.Seats < 2 || kind == JobKind.Supply && !type.UnpavedOk, $"no {kind} for {type.Name}"); continue; }
                 Assert.Equal((kind, "LTBA", "LTBA"), (o.Kind, o.Dep, o.Arr));
                 Assert.Null(HangarRules.JobProblem(type, o.PayloadLbs, o.Pax, o.DistanceNm, o.License));
                 Assert.Null(o.TimeLimitMin);
@@ -53,6 +54,12 @@ public class MissionTests
                     case JobKind.Skydiving:
                         Assert.InRange(m.DropAglFt, 4_000, 13_000);
                         Assert.InRange(Geo.DistanceNm(Home.Lat, Home.Lon, m.Stops[0].Lat, m.Stops[0].Lon), 0, 3.01);
+                        break;
+                    case JobKind.Supply:
+                        Assert.InRange(m.Stops.Count, 1, 3);
+                        Assert.All(m.Stops, s => Assert.True(s.RunwayFt >= type.MinRunwayFt && (s.Paved || type.UnpavedOk)));
+                        Assert.True(MissionGenerator.StripsFit(m, type.AsClass()));
+                        Assert.True(o.PayloadLbs > 0 && o.Pax == 0);
                         break;
                     default:
                         Assert.True(Geo.DistanceNm(m.AreaLat, m.AreaLon, m.Stops[0].Lat, m.Stops[0].Lon) <= m.AreaNm);
@@ -301,6 +308,7 @@ public class MissionTests
               ('LTBA', 'large_airport', 'Ataturk', 40.9769, 28.8146, 163, 9843, 1, 'Istanbul'),
               ('LTFM', 'large_airport', 'Istanbul', 41.2622, 28.7278, 325, 13451, 1, 'Istanbul'),
               ('LTBU', 'medium_airport', 'Corlu', 41.1382, 27.9191, 574, 9843, 1, 'Corlu'),
+              ('XBSH', 'small_airport', 'Bush Strip', 41.3, 28.2, 300, 2000, 0, ''),
               ('LTBQ', 'medium_airport', 'Topel', 40.7350, 30.0833, 182, 9800, 1, 'Izmit')
             """);
     }
@@ -315,7 +323,7 @@ public class MissionTests
         Assert.Equal(MissionGenerator.Kinds.Order(), missions.Select(j => j.JobKind).Order());
         Assert.All(missions, j => Assert.NotNull(j.Mission));
         Assert.All(missions, j => Assert.NotNull(jobs.Get(j.Id)!.Mission));
-        Assert.Equal(3, JobBoardView.Arrange(jobs.Board("LTBA"), null, JobSort.BestPay, missions: true).Count);
+        Assert.Equal(4, JobBoardView.Arrange(jobs.Board("LTBA"), null, JobSort.BestPay, missions: true).Count);
 
         jobs.EnsureBoard(Home, Type("C172").AsClass(), rank: 2, target: 10, rng: new Random(2));
         Assert.Equal(missions.Select(j => j.Id).Order(), jobs.Board("LTBA").Where(j => j.IsMission).Select(j => j.Id).Order());
@@ -397,5 +405,112 @@ public class MissionTests
         jobs.Finish(rescue.Id, true, 5);
         Assert.Equal(1, new CareerRepository(db).Stats(pilot).Rescues);
         Assert.Contains(new CareerRepository(db).CheckAchievements(pilot), a => a.Code == "rescue_1");
+    }
+
+    // ---------- supply runs ----------
+
+    private static MissionStop Strip(string name, double lat, int ft = 1_800, bool paved = false) => new(StopKind.Land, name, lat, 29) { RunwayFt = ft, Paved = paved };
+
+    /// <summary>From 41 north to a strip at each latitude in turn, standing on it for some seconds, and back home.</summary>
+    private static (FakeSim Sim, List<FlightEvent> Events) Supply(Mission m, double[] legs, double wait = 65, double fpm = -200, bool engineOff = false)
+    {
+        var home = new AirportRef("LTAA", 41, 29);
+        var tracker = new FlightTracker(new(home, home, 400, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), Mission: m));
+        var events = new List<FlightEvent>();
+        tracker.EventLogged += events.Add;
+        var sim = new FakeSim(tracker);
+        sim.Run(15);
+        foreach (var lat in legs.Append(41))
+        {
+            sim.Brake = false; sim.Engine = true; sim.Gs = 10; sim.Run(3);
+            sim.Dir = lat >= sim.Lat ? 1 : -1;
+            sim.Run(6, s => s.Gs = Math.Min(70, s.Gs + 0.6));
+            sim.OnGround = false; sim.Gs = 120; sim.Vs = 1_000; sim.Run(30);
+            sim.Vs = 0; sim.Run(3_000, until: s => Math.Abs(lat - s.Lat) * 60 < 1);
+            sim.Gs = 70; sim.Vs = -900; sim.Run(200, s => { if (s.AltAgl < 25) s.Vs = fpm; }, until: s => s.OnGround);
+            sim.Vs = 0; sim.Run(10, s => s.Gs = Math.Max(0, s.Gs - 0.5));
+            sim.Gs = 0; sim.Brake = true; sim.Engine = !engineOff && lat != 41;
+            sim.Run(wait);
+        }
+        return (sim, events);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_supply_run_unloads_at_each_strip_and_ends_at_home(bool engineOff)
+    {
+        var (sim, events) = Supply(new(JobKind.Supply, [Strip("North", 41.2), Strip("Far", 41.4)]), [41.4, 41.2], engineOff: engineOff);
+        var r = sim.Tracker.Report;
+        Assert.Equal(FlightPhase.Completed, sim.Tracker.Phase);
+        Assert.True(r.Delivered(FlightPhase.Completed));
+        Assert.False(r.Diverted);
+        Assert.Equal([1, 0], r.StopsDone.Select(d => d.Index));
+        Assert.All(r.StopsDone, d => Assert.Equal(1, d.Quality));
+        Assert.DoesNotContain(events, e => e.Kind == "diverted");
+    }
+
+    [Fact]
+    public void A_short_wait_or_a_strip_left_out_is_not_a_delivery()
+    {
+        var run = new Mission(JobKind.Supply, [Strip("North", 41.2), Strip("Far", 41.4)]);
+        Assert.Empty(Supply(run, [41.2], wait: 30).Sim.Tracker.Report.StopsDone);
+        var one = Supply(run, [41.2]).Sim.Tracker;
+        Assert.Equal(FlightPhase.Completed, one.Phase);
+        Assert.False(one.Report.Delivered(FlightPhase.Completed));
+        Assert.Equal(0.5, Mission.PayShare(one.Report, GameModes.Normal.Rules), 3);
+    }
+
+    [Fact]
+    public void A_hard_landing_on_a_strip_pays_less()
+    {
+        var r = Supply(new(JobKind.Supply, [Strip("North", 41.2)]), [41.2], fpm: -500).Sim.Tracker.Report;
+        Assert.Equal(0.8, Assert.Single(r.StopsDone).Quality, 2);
+        Assert.Contains("hard landing", r.StopsDone[0].Note);
+    }
+
+    [Fact]
+    public void The_flight_screen_guides_to_the_strips_and_home()
+    {
+        var home = new AirportRef("LTAA", 41, 29);
+        var said = new HashSet<string>();
+        var m = new Mission(JobKind.Supply, [Strip("North", 41.2)]);
+        var tracker = new FlightTracker(new(home, home, 400, TimeSpan.Zero, TimeSpan.Zero, Mission: m));
+        tracker.PhaseChanged += _ => said.Add(tracker.WaitingFor);
+        var sim = new FakeSim(tracker);
+        sim.Run(5); sim.Brake = false; sim.Gs = 10; sim.Run(3); sim.Run(6, s => s.Gs = Math.Min(70, s.Gs + 0.6));
+        sim.OnGround = false; sim.Gs = 120; sim.Vs = 1_000; sim.Run(30);
+        Assert.StartsWith("Land at North: 1", tracker.WaitingFor);
+        Assert.Contains($"runway {1_800:N0} ft, unpaved. 1 of 1 to go", tracker.WaitingFor);
+        sim.Vs = 0; sim.Run(3_000, until: s => (41.2 - s.Lat) * 60 < 1);
+        sim.Vs = -900; sim.Run(200, until: s => s.OnGround);
+        sim.Vs = 0; sim.Gs = 0; sim.Run(20);
+        Assert.StartsWith("North: stand still while they unload, 4", tracker.WaitingFor);
+        sim.Run(50);
+        Assert.Equal("All unloaded: take off and land back at LTAA", tracker.WaitingFor);
+    }
+
+    [Fact]
+    public void Supplies_get_lighter_at_every_strip()
+    {
+        var m = new Mission(JobKind.Supply, [Strip("A", 41.2), Strip("B", 41.4)]);
+        var load = new LoadoutRequest(400, 0, 170, 90);
+        Assert.Equal(load, m.LoadAfter(load, 0));
+        Assert.Equal(new(200, 0, 170, null), m.LoadAfter(load, 1)); // the fuel stays as it is
+        Assert.Equal(new(0, 0, 170, null), m.LoadAfter(load, 2));
+        Assert.Equal(new(0, 0, 170, null), Jump().LoadAfter(new(380, 2, 170, 90), 1));
+        Assert.Equal(load, Tour().LoadAfter(load, 1));
+        Assert.Contains($"Shortest runway: {1_800:N0} ft, unpaved", m.Task);
+    }
+
+    [Fact]
+    public void A_run_with_strips_too_short_for_the_aircraft_makes_way()
+    {
+        var db = NewDb();
+        var jobs = new JobRepository(db);
+        jobs.EnsureBoard(Home, Type("C172").AsClass(), 2, rng: new Random(1));
+        var id = jobs.Board("LTBA").Single(j => j.JobKind == JobKind.Supply).Id;
+        jobs.EnsureBoard(Home, Type("C172").AsClass() with { MinRunwayFt = 2_200 }, 2, rng: new Random(1));
+        Assert.DoesNotContain(jobs.Board("LTBA"), j => j.Id == id);
     }
 }

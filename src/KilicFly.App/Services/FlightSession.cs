@@ -210,11 +210,11 @@ public sealed class FlightSession : IDisposable
         };
         tracker.StopDone += s =>
         {
-            // The skydivers are gone, and so is their weight.
-            if (_plan?.Mission?.Stops[s.Index].Kind == StopKind.Drop && _context.Loadout is { } load)
+            // The skydivers or the supplies for this strip are gone, and so is their weight.
+            if (_plan?.Mission is { } m && _context.Loadout is { } load && m.LoadAfter(load, tracker.Report.StopsDone.Count) is var left && left != load)
             {
-                _keeper = null;
-                _sim.ApplyLoadout(load with { PayloadLbs = 0, Pax = 0, FuelLbs = null });
+                _keeper = left.PayloadLbs > 0 ? new LoadKeeper(left) : null;
+                _sim.ApplyLoadout(left);
             }
             StopDone?.Invoke(s);
         };
@@ -228,9 +228,9 @@ public sealed class FlightSession : IDisposable
             Resumed?.Invoke(_plan.DeadlineUtc);
         };
         _tracker = tracker;
-        // Skydivers who already jumped must not come back when a flight is restored.
-        var dropped = tracker.Report.StopsDone.Any(s => _plan?.Mission?.Stops[s.Index].Kind == StopKind.Drop);
-        _keeper = _context.Loadout is { } wanted && !dropped ? new LoadKeeper(wanted) : null;
+        // What already left the aircraft on a mission must not come back when a flight is restored.
+        var aboard = _context.Loadout is { } wanted ? _plan?.Mission?.LoadAfter(wanted, tracker.Report.StopsDone.Count) ?? wanted : null;
+        _keeper = aboard is { PayloadLbs: > 0 } ? new LoadKeeper(aboard) : null;
     }
 
     private bool _resumedAfterSimRestart;

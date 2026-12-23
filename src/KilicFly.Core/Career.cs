@@ -5,7 +5,7 @@ public sealed record CareerStats(
     int Flights, int JobsDelivered, int CargoJobs, int CharterJobs, int BushJobs, int MedicalJobs,
     double Hours, double TotalNm, double LongestNm, int Airports, int Countries,
     int ButterLandings, int GreatScores, int OwnedAircraft, bool HasCompany, int Rank, int GoalsDone,
-    int Tours = 0, int Skydives = 0, int Rescues = 0);
+    int Tours = 0, int Skydives = 0, int Rescues = 0, int Supplies = 0);
 
 public sealed record Achievement(string Code, string Title, string Description, Func<CareerStats, double> Metric, double Target, int RewardCr, int RewardXp)
 {
@@ -35,6 +35,8 @@ public static class Achievements
         new("skydives_10", "Jump pilot", "Drop 10 loads of skydivers.", s => s.Skydives, 10, 8_000, 400),
         new("rescue_1", "Lifesaver", "Finish a search and rescue.", s => s.Rescues, 1, 3_000, 200),
         new("rescues_10", "Guardian", "Finish 10 searches and rescues.", s => s.Rescues, 10, 15_000, 800),
+        new("supply_1", "Off the map", "Finish a bush supply run.", s => s.Supplies, 1, 3_000, 200),
+        new("supply_10", "Lifeline", "Finish 10 bush supply runs.", s => s.Supplies, 10, 12_000, 600),
         new("hours_10", "Logbook started", "Log 10 block hours.", s => s.Hours, 10, 3_000, 200),
         new("hours_50", "Time builder", "Log 50 block hours.", s => s.Hours, 50, 12_000, 600),
         new("hours_100", "Hundred hours", "Log 100 block hours.", s => s.Hours, 100, 25_000, 1_200),

@@ -54,6 +54,8 @@ public sealed class FlightTracker
         FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent => _mission is null ? $"Fly to {_plan.Arrival.Icao}"
             : _last is { } now && _mission.Guidance(now) is { } next ? next : $"All done: land at {_plan.Arrival.Icao}",
         FlightPhase.Rollout => "Slow below 30 kt",
+        FlightPhase.TaxiIn when _last is { } strip && _mission?.OnTheWay(strip) == true =>
+            _mission.Guidance(strip) ?? $"All unloaded: take off and land back at {_plan.Arrival.Icao}",
         FlightPhase.TaxiIn => _last is { } l && l.AnyEngineRunning
             ? "Park, set the parking brake and shut down all engines"
             : "Stop and set the parking brake",
@@ -227,7 +229,7 @@ public sealed class FlightTracker
             case FlightPhase.TakeoffRoll: TakeoffRoll(t); break;
             case FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent: Airborne(t, dt); break;
             case FlightPhase.Rollout: Rollout(t); break;
-            case FlightPhase.TaxiIn: TaxiIn(t); break;
+            case FlightPhase.TaxiIn: TaxiIn(t, dt); break;
             case FlightPhase.Unloading: Unloading(t, dt); break;
         }
 
@@ -535,7 +537,7 @@ public sealed class FlightTracker
         Report.SimTouchdownFpm = null;
     }
 
-    private void TaxiIn(in Telemetry t)
+    private void TaxiIn(in Telemetry t, TimeSpan dt)
     {
         if (!t.OnGround && t.AltAglFt > _rules.TouchAndGoAglFt)
         {
@@ -546,6 +548,9 @@ public sealed class FlightTracker
             SetPhase(FlightPhase.Climb, t.TimeUtc);
             return;
         }
+
+        StopsFinished(_mission?.Ground(t, dt < _rules.MaxWarningGap ? dt : _rules.MaxWarningGap, t.GroundSpeedKts < _rules.StationaryKts), t.TimeUtc);
+        if (_mission?.OnTheWay(t) == true) return;
 
         if (t.OnGround && t.GroundSpeedKts < _rules.StationaryKts && t.ParkingBrake && !t.AnyEngineRunning)
         {
