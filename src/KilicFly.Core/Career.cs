@@ -4,7 +4,8 @@ namespace KilicFly.Core;
 public sealed record CareerStats(
     int Flights, int JobsDelivered, int CargoJobs, int CharterJobs, int BushJobs, int MedicalJobs,
     double Hours, double TotalNm, double LongestNm, int Airports, int Countries,
-    int ButterLandings, int GreatScores, int OwnedAircraft, bool HasCompany, int Rank, int GoalsDone);
+    int ButterLandings, int GreatScores, int OwnedAircraft, bool HasCompany, int Rank, int GoalsDone,
+    int Tours = 0, int Skydives = 0, int Rescues = 0);
 
 public sealed record Achievement(string Code, string Title, string Description, Func<CareerStats, double> Metric, double Target, int RewardCr, int RewardXp)
 {
@@ -30,6 +31,10 @@ public static class Achievements
         new("charter_10", "Charter captain", "Deliver 10 VIP or charter jobs.", s => s.CharterJobs, 10, 8_000, 300),
         new("bush_10", "Bush pilot", "Deliver 10 bush jobs.", s => s.BushJobs, 10, 8_000, 400),
         new("medical_10", "Angel flight", "Deliver 10 medical jobs.", s => s.MedicalJobs, 10, 8_000, 400),
+        new("tours_10", "Tour guide", "Finish 10 sightseeing tours.", s => s.Tours, 10, 8_000, 400),
+        new("skydives_10", "Jump pilot", "Drop 10 loads of skydivers.", s => s.Skydives, 10, 8_000, 400),
+        new("rescue_1", "Lifesaver", "Finish a search and rescue.", s => s.Rescues, 1, 3_000, 200),
+        new("rescues_10", "Guardian", "Finish 10 searches and rescues.", s => s.Rescues, 10, 15_000, 800),
         new("hours_10", "Logbook started", "Log 10 block hours.", s => s.Hours, 10, 3_000, 200),
         new("hours_50", "Time builder", "Log 50 block hours.", s => s.Hours, 50, 12_000, 600),
         new("hours_100", "Hundred hours", "Log 100 block hours.", s => s.Hours, 100, 25_000, 1_200),
@@ -106,6 +111,9 @@ public static class DailyGoals
 {
     public const int PerDay = 3;
 
+    // Missions aren't offered to every aircraft and rank, so they are never a goal.
+    private static readonly JobKind[] Kinds = [JobKind.Cargo, JobKind.Charter, JobKind.Bush, JobKind.Medical];
+
     public static string KindName(JobKind? kind) => kind switch
     {
         JobKind.Cargo => "cargo",
@@ -130,7 +138,7 @@ public static class DailyGoals
             var (target, kind, weight) = t switch
             {
                 GoalType.Jobs => (rng.Next(1, 4), (JobKind?)null, 1.0),
-                GoalType.Kind => (1, Enum.GetValues<JobKind>()[rng.Next(Enum.GetValues<JobKind>().Length)], 1.2),
+                GoalType.Kind => (1, Kinds[rng.Next(Kinds.Length)], 1.2),
                 GoalType.Distance => (new[] { 150, 300, 500 }[rng.Next(3)], null, 1.0),
                 GoalType.Soft => (new[] { 200, 150, 120 }[rng.Next(3)], null, 1.0),
                 GoalType.Score => (new[] { 80, 85, 90 }[rng.Next(3)], null, 1.0),

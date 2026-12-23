@@ -24,6 +24,7 @@ public sealed class FlightTracker
     private bool _fuelWarned;
     private double _gSmooth = 1.0;
     private DateTime? _flippedSince;
+    private MissionTracker? _mission;
 
     public FlightTracker(FlightPlan plan, FlightRules? rules = null)
     {
@@ -31,7 +32,11 @@ public sealed class FlightTracker
         _rules = rules ?? new FlightRules();
         Report.DepartureIcao = plan.Departure.Icao;
         Report.PlannedArrivalIcao = plan.Arrival.Icao;
+        Report.StopsTotal = plan.Mission?.Stops.Count ?? 0;
+        FollowMission();
     }
+
+    private void FollowMission() => _mission = _plan.Mission is { } m ? new MissionTracker(m, Report) : null;
 
     public FlightPhase Phase { get; private set; } = FlightPhase.Preflight;
     public FlightReport Report { get; private set; } = new();
@@ -46,7 +51,8 @@ public sealed class FlightTracker
         FlightPhase.Boarding => "Boarding complete: release the brake and taxi",
         FlightPhase.TaxiOut => "Taxi to the runway and take off",
         FlightPhase.TakeoffRoll => "Taking off",
-        FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent => $"Fly to {_plan.Arrival.Icao}",
+        FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent => _mission is null ? $"Fly to {_plan.Arrival.Icao}"
+            : _last is { } now && _mission.Guidance(now) is { } next ? next : $"All done: land at {_plan.Arrival.Icao}",
         FlightPhase.Rollout => "Slow below 30 kt",
         FlightPhase.TaxiIn => _last is { } l && l.AnyEngineRunning
             ? "Park, set the parking brake and shut down all engines"
@@ -60,6 +66,8 @@ public sealed class FlightTracker
     public event Action<PhaseChange>? PhaseChanged;
     public event Action<FlightEvent>? EventLogged;
     public event Action<Telemetry>? TrackPoint;
+    /// <summary>A stop of the mission was done.</summary>
+    public event Action<StopResult>? StopDone;
 
     // ---------------- interruptions: the sim or KilicFly was closed ----------------
 
@@ -89,7 +97,14 @@ public sealed class FlightTracker
         new(Phase, Report, _last, Interrupted ? StoppedUtc : _last?.TimeUtc ?? utc, _touchdownUtc, _fuelWarned, SimRestarted);
 
     /// <summary>A tracker that is on hold where the saved one stopped.</summary>
-    public static FlightTracker Restore(FlightPlan plan, TrackerState s, FlightRules? rules = null) => new(plan, rules)
+    public static FlightTracker Restore(FlightPlan plan, TrackerState s, FlightRules? rules = null)
+    {
+        var tracker = Saved(plan, s, rules);
+        tracker.FollowMission(); // it goes on with the saved report
+        return tracker;
+    }
+
+    private static FlightTracker Saved(FlightPlan plan, TrackerState s, FlightRules? rules) => new(plan, rules)
     {
         Phase = s.Phase,
         Report = s.Report,
@@ -210,7 +225,7 @@ public sealed class FlightTracker
             case FlightPhase.Boarding: Boarding(t, dt); break;
             case FlightPhase.TaxiOut: TaxiOut(t); break;
             case FlightPhase.TakeoffRoll: TakeoffRoll(t); break;
-            case FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent: Airborne(t); break;
+            case FlightPhase.Climb or FlightPhase.Cruise or FlightPhase.Descent: Airborne(t, dt); break;
             case FlightPhase.Rollout: Rollout(t); break;
             case FlightPhase.TaxiIn: TaxiIn(t); break;
             case FlightPhase.Unloading: Unloading(t, dt); break;
@@ -392,13 +407,25 @@ public sealed class FlightTracker
         }
     }
 
-    private void Airborne(in Telemetry t)
+    private void StopsFinished(IReadOnlyList<StopResult>? stops, DateTime utc)
+    {
+        foreach (var s in stops ?? [])
+        {
+            Log(utc, "mission", s.Note);
+            StopDone?.Invoke(s);
+        }
+    }
+
+    private void Airborne(in Telemetry t, TimeSpan dt)
     {
         if (t.OnGround)
         {
             Touchdown(t);
             return;
         }
+
+        // Pausing the sim sends no samples, so a long gap is not time spent on the mission.
+        StopsFinished(_mission?.Update(t, dt < _rules.MaxWarningGap ? dt : _rules.MaxWarningGap), t.TimeUtc);
 
         // Two minutes airborne with exactly the block-off fuel means the sim is not burning fuel.
         if (!_fuelWarned && Report.TakeoffUtc is { } up && t.TimeUtc - up >= TimeSpan.FromMinutes(2) &&
@@ -439,6 +466,7 @@ public sealed class FlightTracker
         Report.SimTouchdownFpm = null;
 
         Log(t.TimeUtc, "touchdown", $"Touchdown at {vs:F0} fpm, {Scorer.Classify(vs)}");
+        StopsFinished(_mission?.Landed(), t.TimeUtc);
         SetPhase(FlightPhase.Rollout, t.TimeUtc);
     }
 

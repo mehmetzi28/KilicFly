@@ -12,7 +12,8 @@ public sealed record JobFact(string Label, string Value, string Level = "");
 /// <summary>The Job board tab: the list with its filters, the chosen job (or the jobs added together) and the route map.</summary>
 public sealed partial class MainViewModel
 {
-    public string[] KindFilters { get; } = ["All", "Cargo", "Charter", "Medical", "Bush"];
+    public string[] KindFilters { get; } = ["All", "Cargo", "Charter", "Medical", "Bush", MissionFilter];
+    private const string MissionFilter = "Missions"; // every kind that is done in the air
     public string[] SortChoices { get; } = ["Best pay", "Nearest", "Expiring soon"];
 
     /// <summary>The jobs shown, after the filter and in the chosen order. <see cref="Jobs"/> holds them all.</summary>
@@ -38,6 +39,7 @@ public sealed partial class MainViewModel
 
     [ObservableProperty] private MapSpot? _mapOrigin;
     [ObservableProperty] private MapSpot? _mapChosen;
+    [ObservableProperty] private MissionSketch? _mapTour;
     [ObservableProperty] private IReadOnlyList<MapSpot> _mapSpots = [];
     /// <summary>Every destination, also those a filter hides, so the map stays put while you filter.</summary>
     [ObservableProperty] private IReadOnlyList<MapSpot> _mapArea = [];
@@ -66,7 +68,7 @@ public sealed partial class MainViewModel
     private void ArrangeBoard()
     {
         JobKind? kind = Enum.TryParse<JobKind>(KindFilter, out var k) ? k : null;
-        var shown = JobBoardView.Arrange(Jobs, kind, (JobSort)Math.Clamp(SortIndex, 0, SortChoices.Length - 1), _wanted);
+        var shown = JobBoardView.Arrange(Jobs, kind, (JobSort)Math.Clamp(SortIndex, 0, SortChoices.Length - 1), _wanted, missions: KindFilter == MissionFilter);
         _arranging = true;
         if (!BoardJobs.SequenceEqual(shown))
         {
@@ -76,10 +78,12 @@ public sealed partial class MainViewModel
         SelectedJob = shown.FirstOrDefault(j => j.Id == _selectedJobId) ?? (shown.Count > 0 ? shown[0] : null);
         _arranging = false;
         _selectedJobId = SelectedJob?.Id ?? 0;
-        MapArea = Jobs.Where(HasPlace).DistinctBy(j => j.Arr).Select(ToSpot).ToList();
-        MapSpots = shown.Where(HasPlace).DistinctBy(j => j.Arr).Select(ToSpot).ToList();
-        BoardHeading = $"{(shown.Count == 0 ? "No" : shown.Count.ToString())} {(kind is { } only ? only.ToString().ToLowerInvariant() + " " : "")}job{(shown.Count == 1 ? "" : "s")} from {_originName}";
-        BoardEmptyText = shown.Count > 0 ? "" : Jobs.Count > 0
+        MapArea = Jobs.Where(j => HasPlace(j) && !j.IsMission).DistinctBy(j => j.Arr).Select(ToSpot).ToList();
+        MapSpots = shown.Where(j => HasPlace(j) && !j.IsMission).DistinctBy(j => j.Arr).Select(ToSpot).ToList();
+        BoardHeading = $"{(shown.Count == 0 ? "No" : shown.Count.ToString())} {(kind is { } only ? only.ToString().ToLowerInvariant() + " " : "")}{(KindFilter == MissionFilter ? "mission" : "job")}{(shown.Count == 1 ? "" : "s")} from {_originName}";
+        BoardEmptyText = shown.Count > 0 ? ""
+            : KindFilter == MissionFilter && Jobs.Count > 0 ? "No missions here for this aircraft. They need a single, twin or turboprop aircraft."
+            : Jobs.Count > 0
             ? $"No {KindFilter.ToLowerInvariant()} jobs here right now. Choose All to see the other {Jobs.Count}."
             : "No jobs here for this aircraft right now. Name an airport next to Fly to, or press Refresh.";
         ShowSelection();
@@ -106,26 +110,30 @@ public sealed partial class MainViewModel
         if (group.Count == 0)
         {
             MapChosen = null;
+            MapTour = null;
             JobTitle = JobPlaces = JobPay = JobPayNote = "";
             BoardStatus = status ?? "";
             return;
         }
 
         var job = group[0];
-        MapChosen = HasPlace(job) ? ToSpot(job) : null;
-        JobTitle = $"{job.Dep} to {job.Arr}";
-        JobPlaces = $"{_originName} to {job.Title}{(group.Count > 1 ? $", {group.Count} jobs on one flight" : "")}";
+        var mission = job.Mission;
+        MapTour = mission?.Sketch;
+        MapChosen = HasPlace(job) && !job.IsMission ? ToSpot(job) : null;
+        JobTitle = job.IsMission ? job.Title : $"{job.Dep} to {job.Arr}";
+        JobPlaces = job.IsMission ? $"{job.Description}, from {_originName} and back" : $"{_originName} to {job.Title}{(group.Count > 1 ? $", {group.Count} jobs on one flight" : "")}";
         JobPay = $"{Math.Round(group.Sum(j => j.Reward) * job.WeatherFactor):N0} cr";
         JobPayNote = job.WeatherFactor > 1 ? $"with {Math.Round((job.WeatherFactor - 1) * 100)}% extra for the weather" : "";
-        FlyText = group.Count > 1 ? $"Fly {group.Count} jobs" : "Fly this job";
+        FlyText = group.Count > 1 ? $"Fly {group.Count} jobs" : job.IsMission ? "Fly this mission" : "Fly this job";
 
-        var course = MapOrigin is { } o && HasPlace(job) ? $", heading {Heading(Geo.BearingDeg(o.Lat, o.Lon, job.ArrLat, job.ArrLon))}\u00b0" : "";
-        JobFacts.Add(new("Distance", $"{job.DistanceNm:F0} nm{course}"));
+        if (mission is not null) JobFacts.Add(new("Your task", mission.Task));
+        var course = !job.IsMission && MapOrigin is { } o && HasPlace(job) ? $", heading {Heading(Geo.BearingDeg(o.Lat, o.Lon, job.ArrLat, job.ArrLon))}\u00b0" : "";
+        JobFacts.Add(new("Distance", $"{(job.IsMission ? "about " : "")}{job.DistanceNm:F0} nm{course}{(job.JobKind == JobKind.Skydiving ? " with the climb" : "")}"));
         if (type is { CruiseKts: > 0 } t) JobFacts.Add(new("Flight time", $"about {JobBoardView.Duration(Math.Max(5, Math.Round(job.DistanceNm / t.CruiseKts * 12) * 5))}"));
         JobFacts.Add(new("On board", JobBoardView.OnBoard(group, type?.MaxPayloadLbs)));
         JobFacts.Add(new("Experience", $"{group.Sum(j => j.Xp):N0} XP"));
         if (_weather.CachedMetar(job.Arr) is { } m)
-            JobFacts.Add(new("Weather there", $"{m.Category}, {(m.WindKt == 0 ? "calm" : $"wind {(m.WindDir is { } d ? d.ToString("000") : "variable")} at {m.WindKt} kt")}", m.Category.ToString()));
+            JobFacts.Add(new(job.IsMission ? "Weather here" : "Weather there", $"{m.Category}, {(m.WindKt == 0 ? "calm" : $"wind {(m.WindDir is { } d ? d.ToString("000") : "variable")} at {m.WindKt} kt")}", m.Category.ToString()));
         var limits = group.Where(j => j.HasLimit).ToList();
         if (limits.Count > 0) JobFacts.Add(new("Time limit", JobBoardView.Duration(limits.Min(j => j.LimitMinutes!.Value)), "Warn"));
         else JobFacts.Add(new("Offer open for", group.MinBy(j => j.ExpiresUtc, StringComparer.Ordinal)!.ExpiresText));
@@ -141,25 +149,26 @@ public sealed partial class MainViewModel
     // ---------- commands ----------
 
     private bool CanFlySelected() => Ready && !FlightActive && SelectedGroup is { Count: > 0 } g && g.All(j => j.CanFly);
+    private bool CanSimBrief() => HasSelectedJob() && !SelectedJob!.IsMission; // SimBrief plans between two airports
     private bool HasSelectedJob() => Ready && SelectedJob is not null;
 
     [RelayCommand(CanExecute = nameof(CanFlySelected))]
     private void FlySelected() => FlyJobs(SelectedGroup);
 
     [RelayCommand(CanExecute = nameof(HasSelectedJob))]
-    private Task PlanSelected() => SelectedJob is { } j ? SendPlanAsync(j.Dep, j.Arr) : Task.CompletedTask;
+    private Task PlanSelected() => SelectedJob is { } j ? SendPlanAsync(j.Dep, j.Arr, j.Mission) : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(HasSelectedJob))]
     private Task WeatherSelected() => SelectedJob is { } j ? ShowBriefingAsync(j.Dep, j.Arr) : Task.CompletedTask;
 
-    [RelayCommand(CanExecute = nameof(HasSelectedJob))]
+    [RelayCommand(CanExecute = nameof(CanSimBrief))]
     private void SimBriefSelected() => OpenSimBrief(SelectedGroup);
 
     /// <summary>A click on the map: chooses the first listed job to that airport, or the next one when it is chosen already.</summary>
     [RelayCommand]
     private void ChooseAirport(string? icao)
     {
-        var there = BoardJobs.Where(j => j.Arr == icao).ToList();
+        var there = BoardJobs.Where(j => j.Arr == icao && !j.IsMission).ToList();
         if (there.Count == 0) return;
         SelectedJob = there[(SelectedJob is null ? 0 : there.IndexOf(SelectedJob) + 1) % there.Count];
     }

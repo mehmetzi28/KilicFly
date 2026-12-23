@@ -1,6 +1,6 @@
 namespace KilicFly.Core;
 
-public enum JobKind { Cargo, Charter, Bush, Medical }
+public enum JobKind { Cargo, Charter, Bush, Medical, Sightseeing, Skydiving, Rescue }
 
 /// <summary>
 /// What a license lets you fly, as one representative aircraft class. Used to size jobs until the
@@ -29,7 +29,7 @@ public static class AircraftClasses
 }
 
 /// <summary>A possible destination, with the runway facts the generator filters on.</summary>
-public sealed record JobAirport(string Icao, string Name, double Lat, double Lon, string Type, int? LongestRunwayFt, bool Paved);
+public sealed record JobAirport(string Icao, string Name, double Lat, double Lon, string Type, int? LongestRunwayFt, bool Paved, string Town = "");
 
 public sealed record JobOffer(
     JobKind Kind,
@@ -43,7 +43,11 @@ public sealed record JobOffer(
     int Xp,
     int? TimeLimitMin,
     DateTime ExpiresUtc,
-    string License);
+    string License)
+{
+    /// <summary>What to do in the air, for the kinds that end where they began.</summary>
+    public Mission? Mission { get; init; }
+}
 
 /// <summary>Generates contracts from one airport. Pure and seedable, so it is fully unit-tested.</summary>
 public static class JobGenerator
@@ -137,16 +141,21 @@ public static class JobGenerator
         if (urgent) desc = $"URGENT {desc}";
         if (vip) desc = $"VIP {desc}";
 
-        var kindMult = KindMultiplier(kind) * (urgent ? 1.5 : vip ? 2.0 : 1.0);
-        var rankMult = 1 + 0.05 * (Math.Max(1, rank) - 1);
-        var reward = Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * kindMult * rankMult * CapacityMultiplier(ac) * payMultiplier);
-        var xp = (int)Math.Round((30 + nm * 0.8) * kindMult);
+        var extra = urgent ? 1.5 : vip ? 2.0 : 1.0;
+        var reward = Reward(kind, nm, load, ac, rank, extra * payMultiplier);
+        var xp = Xp(kind, nm, extra);
         // Air time at cruise plus 25 %, and 25 minutes for boarding, taxi, climb and approach (big airports need it).
         int? limit = kind == JobKind.Medical || urgent || vip ? (int)Math.Ceiling(nm / ac.CruiseKts * 60 * 1.25 + 25) : null;
 
         return new JobOffer(kind, origin.Icao, dest.Icao, Math.Round(nm, 1), payload, pax, desc, reward, xp, limit,
             nowUtc.AddHours(urgent || vip ? 1 + rng.Next(3) : 4 + rng.Next(21)), ac.License);
     }
+
+    /// <summary>Pay for a job over a distance. <paramref name="load"/> is how full the aircraft is, 0 to 1.</summary>
+    public static int Reward(JobKind kind, double nm, double load, AircraftClass ac, int rank, double multiplier) =>
+        Round10((300 + nm * 45) * (0.6 + 0.4 * Math.Clamp(load, 0.2, 1)) * KindMultiplier(kind) * (1 + 0.05 * (Math.Max(1, rank) - 1)) * CapacityMultiplier(ac) * multiplier);
+
+    public static int Xp(JobKind kind, double nm, double multiplier = 1) => (int)Math.Round((30 + nm * 0.8) * KindMultiplier(kind) * multiplier);
 
     public const int RequestedOffers = 3;
 
@@ -195,6 +204,9 @@ public static class JobGenerator
         JobKind.Charter => 1.2,
         JobKind.Bush => 1.5,
         JobKind.Medical => 1.7,
+        JobKind.Sightseeing => 1.3,
+        JobKind.Skydiving => 1.4,
+        JobKind.Rescue => 1.8,
         _ => 1.0,
     };
 

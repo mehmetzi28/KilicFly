@@ -1,7 +1,8 @@
 namespace KilicFly.Core;
 
 /// <summary>One job as far as carrying it with others is concerned.</summary>
-public sealed record BundleItem(long Id, string Dep, string Arr, double DistanceNm, int PayloadLbs, int Pax, string License, long? TimeLimitMin);
+public sealed record BundleItem(long Id, string Dep, string Arr, double DistanceNm, int PayloadLbs, int Pax, string License, long? TimeLimitMin,
+    bool Mission = false);
 
 /// <summary>
 /// Several jobs on one flight, like NeoFly: jobs from the same airport to the same destination are carried together
@@ -10,6 +11,7 @@ public sealed record BundleItem(long Id, string Dep, string Arr, double Distance
 public static class JobBundles
 {
     public const int MaxJobs = 6;
+    public const string MissionAlone = "A mission is flown on its own";
 
     /// <summary>Why <paramref name="add"/> can't join the jobs already picked, or null if it can.</summary>
     public static string? Problem(IReadOnlyList<BundleItem> picked, BundleItem add, AircraftType aircraft)
@@ -19,6 +21,7 @@ public static class JobBundles
         if (picked.Count > 0)
         {
             var first = picked[0];
+            if (add.Mission || first.Mission) return MissionAlone;
             if (!add.Dep.Equals(first.Dep, StringComparison.OrdinalIgnoreCase)) return $"Leaves from {add.Dep}, the others from {first.Dep}";
             if (!add.Arr.Equals(first.Arr, StringComparison.OrdinalIgnoreCase)) return $"Goes to {add.Arr}; the jobs you picked go to {first.Arr}";
         }

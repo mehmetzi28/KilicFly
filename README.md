@@ -50,6 +50,18 @@ dotnet run --project src/KilicFly.App
 Pick a job on the board and press **Fly this job**, or press **New free flight** at the bottom. The bar at the
 bottom then says what to do next.
 
+### Missions
+
+For single, twin and turboprop aircraft, the board also has missions that end where they began (`Missions.cs`):
+
+- **Sightseeing tour**: pass each sight within 1 nm, 1,000 to 5,000 ft above ground, in any order.
+- **Skydiving**: climb to the jump height, slow down and fly straight over the drop zone.
+- **Search and rescue** (from Private Pilot): search the circled area below 2,500 ft with the help of the emergency
+  beacon's signal, then circle over the place for two and a half minutes.
+
+Precise flying earns full pay, sloppier flying down to 60 % of a part's share, and Casual mode takes half as much off.
+The sights come from Wikidata (CC0, `Landmarks.cs`) and from towns with a small airfield.
+
 ### Flight plans in MSFS 2024
 
 MSFS 2024 ignores plans sent over SimConnect. In KilicFly, open **Flight options** and press **Install** next to
