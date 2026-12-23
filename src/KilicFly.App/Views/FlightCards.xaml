@@ -1,7 +1,7 @@
 <UserControl x:Class="KilicFly.App.Views.FlightCards"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <!-- Cards over the whole window: a free flight, the flight options, and the result of a flight -->
+    <!-- Cards over the whole window: a free flight, real airline flights, the flight options, and the result of a flight -->
     <UserControl.Resources>
         <Style x:Key="FloatingCard" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Background" Value="{StaticResource Panel}"/>
@@ -67,6 +67,67 @@
                         <Button Content="Start flight" Command="{Binding StartFlightCommand}" Style="{StaticResource Primary}" Padding="20,8"/>
                     </StackPanel>
                 </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Real airline flights -->
+        <Grid Background="#B010181F" IsVisibleChanged="Card_IsVisibleChanged" Visibility="{Binding AirlineOpen, Converter={StaticResource BoolToVis}}">
+            <Border Style="{StaticResource FloatingCard}" Width="980" Margin="24">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top">
+                        <TextBlock Text="Real airline flights" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="Pick a flight. SimBrief opens with it filled in: choose a route there (real-world ones are marked) and press Generate. KilicFly then imports the plan by itself."
+                                   Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,6,0,16"/>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="24"/><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="From (ICAO)" Style="{StaticResource Label}"/>
+                                <TextBox Text="{Binding AirlineFrom, UpdateSourceTrigger=PropertyChanged}" MaxLength="8" CharacterCasing="Upper">
+                                    <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding FindAirlineFlightsCommand}"/></TextBox.InputBindings>
+                                </TextBox>
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="Find" Command="{Binding FindAirlineFlightsCommand}" VerticalAlignment="Bottom" Height="48" Padding="14,0" Margin="8,0,0,0"/>
+                            <StackPanel Grid.Column="3">
+                                <TextBlock Text="To (code or name), optional" Style="{StaticResource Label}"/>
+                                <TextBox Text="{Binding AirlineTo, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="5">
+                                <TextBlock Text="Airline, optional" Style="{StaticResource Label}"/>
+                                <TextBox Text="{Binding AirlineFilter, UpdateSourceTrigger=PropertyChanged}" MaxLength="40"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding AirlineStatus}" Foreground="{StaticResource AccentText}" FontSize="13.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Bottom">
+                        <TextBlock Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,12,0,0"
+                                   Text="Volunteers keep this list, so some flights may be out of date. Those in the air are being flown now. Flights: Virtual Radar Server standing data. Live traffic: adsb.lol (ODbL)."/>
+                        <TextBlock Text="{Binding CardMessage}" Style="{StaticResource CardNote}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                            <Button Content="Cancel" Command="{Binding CloseCardCommand}" Margin="0,0,8,0"/>
+                            <Button Content="Fly it without SimBrief" Command="{Binding UseAirlineFlightCommand}" Margin="0,0,8,0"
+                                    ToolTip="Fills in the airports only. Send plan to MSFS then uses KilicFly's own route, not a real airline one."/>
+                            <Button Content="Plan in SimBrief" Command="{Binding PlanAirlineFlightCommand}" Style="{StaticResource Primary}" Padding="20,8"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding AirlineFlights}" SelectedItem="{Binding SelectedAirlineFlight}" Height="400">
+                        <DataGrid.RowStyle>
+                            <!-- The usual selected row has the card's own color -->
+                            <Style TargetType="DataGridRow">
+                                <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{StaticResource Chosen}"/></Trigger></Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Flight" Binding="{Binding Name}" Width="100"/>
+                            <DataGridTextColumn Header="Airline" Binding="{Binding Airline}" Width="2*"/>
+                            <DataGridTextColumn Header="To" Binding="{Binding Arr}" Width="64"/>
+                            <DataGridTextColumn Header="Airport" Binding="{Binding ArrName}" Width="3*"/>
+                            <DataGridTextColumn Header="Distance" Binding="{Binding Distance}" SortMemberPath="DistanceNm" Width="100"/>
+                            <DataGridTextColumn Header="Now" Binding="{Binding Now}" Width="150"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
             </Border>
         </Grid>
 

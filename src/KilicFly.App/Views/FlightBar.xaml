@@ -28,6 +28,8 @@
                     <Button Content="Flight options" Command="{Binding OpenOptionsCommand}" Margin="8,0,0,0"
                             ToolTip="Automatic loading and fuel, random failures and your SimBrief name"/>
                     <Border Style="{StaticResource OnlyIdle}"><Button Content="New free flight" Command="{Binding OpenFreeFlightCommand}" Margin="8,0,0,0"/></Border>
+                    <Border Style="{StaticResource OnlyIdle}"><Button Content="Real airline flights" Command="{Binding OpenAirlineFlightsCommand}" Margin="8,0,0,0"
+                            ToolTip="Pick a flight a real airline flies from your airport, and plan it with SimBrief"/></Border>
                     <Button Content="Start over" Command="{Binding StartOverCommand}" Margin="8,0,0,0" Visibility="{Binding FlightInterrupted, Converter={StaticResource BoolToVis}}"
                             ToolTip="Load your aircraft at the departure airport, then press this to fly the job again from the gate with a full time limit. To give it up at no cost, press Abort."/>
                     <Border Style="{StaticResource OnlyInFlight}"><Button Content="Abort flight" Command="{Binding AbortFlightCommand}" Margin="8,0,0,0" Foreground="{StaticResource Bad}" BorderBrush="{StaticResource Bad}"/></Border>

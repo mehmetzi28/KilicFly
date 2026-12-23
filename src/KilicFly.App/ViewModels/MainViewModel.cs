@@ -772,66 +772,71 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return folder;
     }
 
-    /// <summary>Fetches the pilot's latest SimBrief plan: fills the route and keeps its fuel, payload and MSFS .PLN.</summary>
+    /// <summary>The pilot's latest SimBrief plan. Throws <see cref="FormatException"/> with a readable reason when there is none.</summary>
+    private static async Task<SimBriefPlan> FetchSimBriefAsync(string user, CancellationToken cancel)
+    {
+        using var response = await Http.GetAsync(SimBrief.LatestPlanUrl(user), cancel);
+        var body = await response.Content.ReadAsStringAsync(cancel);
+        try { return SimBrief.Parse(body); }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new FormatException(response.IsSuccessStatusCode
+                ? "SimBrief sent something KilicFly couldn't read."
+                : $"SimBrief answered {(int)response.StatusCode}. Check the username or pilot ID.");
+        }
+    }
+
+    /// <summary>Fetches the pilot's latest SimBrief plan, whatever it is for.</summary>
     [RelayCommand]
     private async Task ImportSimBrief()
     {
         if (string.IsNullOrWhiteSpace(SimBriefUser)) { AddLog("Type your SimBrief username (or pilot ID) first."); return; }
-        try
-        {
-            using var response = await Http.GetAsync(SimBrief.LatestPlanUrl(SimBriefUser.Trim()));
-            var body = await response.Content.ReadAsStringAsync();
-            SimBriefPlan plan;
-            try { plan = SimBrief.Parse(body); }
-            catch (System.Text.Json.JsonException)
-            {
-                throw new FormatException(response.IsSuccessStatusCode
-                    ? "SimBrief sent something KilicFly couldn't read."
-                    : $"SimBrief answered {(int)response.StatusCode}. Check the username or pilot ID.");
-            }
-            _simBrief = plan;
-            _simBriefPln = null;
-            if (plan.PlnUrl is { } url)
-            {
-                var path = Path.Combine(PlansFolder(), $"SimBrief {plan.Origin}-{plan.Destination}.pln");
-                await File.WriteAllBytesAsync(path, await Http.GetByteArrayAsync(url));
-                _simBriefPln = path;
-            }
-            if (!FlightActive)
-            {
-                Departure = plan.Origin;
-                Arrival = plan.Destination;
-                PayloadLbs = plan.PayloadLbs > 0 ? Math.Round(plan.PayloadLbs).ToString("0") : "";
-            }
-            var age = plan.GeneratedUtc is { } g ? $", made {(DateTime.UtcNow - g).TotalHours:0.#} h ago" : "";
-            AddLog($"SimBrief plan{(plan.FlightNumber is { } fn ? $" {fn}" : "")}: {plan.Summary}{age}.");
-            if (plan.Route.Length > 0) AddLog($"Route: {plan.Route}");
-            AddLog(_simBriefPln is null
-                ? "SimBrief gave no MSFS plan file, so Send flight plan will use KilicFly's own route."
-                : "Send flight plan now sends this SimBrief route, and Fly uses its block fuel.");
-            if (_activeAircraft?.ToType() is { } t && plan.AircraftIcao.Length > 0 && !t.IcaoType.Equals(plan.AircraftIcao, StringComparison.OrdinalIgnoreCase))
-                AddLog($"\u26a0 The plan is for a {plan.AircraftIcao}, but your active aircraft is a {t.IcaoType}.");
-        }
+        try { await UseSimBriefAsync(await FetchSimBriefAsync(SimBriefUser.Trim(), CancellationToken.None)); }
         catch (FormatException ex) { AddLog($"SimBrief: {ex.Message}"); }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException)
         {
             AddLog($"Couldn't reach SimBrief: {ex.Message}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            AddLog($"Couldn't save the SimBrief plan file: {ex.Message}");
-        }
     }
 
-    private void OpenSimBrief(IReadOnlyList<JobRow> jobs)
+    /// <summary>Takes a SimBrief plan: fills the route and keeps its fuel, payload and MSFS .PLN.</summary>
+    private async Task UseSimBriefAsync(SimBriefPlan plan)
     {
-        if (jobs.Count == 0) return;
-        var job = jobs[0];
-        var pax = (int)jobs.Sum(j => j.Pax);
-        var url = SimBrief.DispatchUrl(job.Dep, job.Arr, _activeAircraft?.ToType().IcaoType, pax, jobs.Where(j => j.Pax == 0).Sum(j => j.PayloadLbs));
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
-        catch (Exception ex) { AddLog($"Couldn't open the browser: {ex.Message}"); return; }
-        AddLog($"SimBrief opened for {job.Dep} \u2192 {job.Arr}. Generate the plan there, then press Import plan here.");
+        _simBrief = plan;
+        _simBriefPln = null;
+        if (plan.PlnUrl is { } url)
+        {
+            try
+            {
+                var path = Path.Combine(PlansFolder(), $"SimBrief {plan.Origin}-{plan.Destination}.pln");
+                await File.WriteAllBytesAsync(path, await Http.GetByteArrayAsync(url));
+                _simBriefPln = path;
+            }
+            catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
+            {
+                AddLog($"Couldn't save the SimBrief plan file: {ex.Message}");
+            }
+        }
+        if (!FlightActive)
+        {
+            Departure = plan.Origin;
+            Arrival = plan.Destination;
+            PayloadLbs = plan.PayloadLbs > 0 ? Math.Round(plan.PayloadLbs).ToString("0") : "";
+        }
+        if (_activeAircraft?.ToType() is { } t && plan.AircraftIcao.Length > 0 && !t.IcaoType.Equals(plan.AircraftIcao, StringComparison.OrdinalIgnoreCase))
+            AddLog($"\u26a0 The plan is for a {plan.AircraftIcao}, but your active aircraft is a {t.IcaoType}.");
+        var age = plan.GeneratedUtc is { } g ? $", made {(DateTime.UtcNow - g).TotalHours:0.#} h ago" : "";
+        AddLog($"SimBrief plan{(plan.FlightNumber is { } fn ? $" {fn}" : "")}: {plan.Summary}{age}.");
+        if (plan.Route.Length > 0) AddLog($"Route: {plan.Route}");
+        AddLog(_simBriefPln is null
+            ? "SimBrief gave no MSFS plan file, so Send plan to MSFS will use KilicFly's own route."
+            : $"\u2713 SimBrief plan {plan.Origin} \u2192 {plan.Destination} imported. Send plan to MSFS now sends its route, and Fly uses its block fuel.");
+    }
+
+    private async Task OpenSimBrief(IReadOnlyList<JobRow> jobs)
+    {
+        if (jobs.Count == 0 || !EnsureSimBriefUser()) return;
+        await PlanInSimBriefAsync(jobs[0].Dep, jobs[0].Arr, (int)jobs.Sum(j => j.Pax), jobs.Where(j => j.Pax == 0).Sum(j => j.PayloadLbs));
     }
 
     // ---------- career: achievements, daily goals, passport ----------
@@ -1408,13 +1413,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void AddLog(string m)
     {
         LastMessage = m;
-        if (FreeFlightOpen || OptionsOpen) CardMessage = m;
+        if (FreeFlightOpen || OptionsOpen || AirlineOpen) CardMessage = m;
         Events.Insert(0, $"{DateTime.Now:HH:mm:ss}  {m}");
         while (Events.Count > 200) Events.RemoveAt(Events.Count - 1);
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
+        _simBriefWatch?.Cancel();
         _uiTimer.Stop();
         _companyTimer.Stop();
         _connector.Dispose();

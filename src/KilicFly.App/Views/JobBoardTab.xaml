@@ -154,7 +154,7 @@
                         <Button Content="Send plan to MSFS" Command="{Binding PlanSelectedCommand}" Padding="16,11" Margin="0,0,10,8"
                                 ToolTip="Builds a plan for your aircraft (VOR route, cruise level, runways), sends it to MSFS and saves a .PLN in Documents\KilicFly\Flight Plans"/>
                         <Button Content="SimBrief" Command="{Binding SimBriefSelectedCommand}" Padding="16,11" Margin="0,0,10,8"
-                                ToolTip="Plan this flight in SimBrief (opens your browser), then use Import plan"/>
+                                ToolTip="Opens SimBrief with this flight filled in. Generate the plan there, and KilicFly imports it by itself."/>
                         <Button Content="Import plan" Command="{Binding ImportSimBriefCommand}" Padding="16,11" Margin="0,0,10,8"
                                 ToolTip="Fetch your latest SimBrief plan: Send plan and Fly then use its route and block fuel">
                             <Button.Style>
@@ -193,7 +193,7 @@
 
                     <DockPanel Margin="0,12,0,0" LastChildFill="False">
                         <TextBlock Text="Fly to" Foreground="{StaticResource Soft}" FontSize="14" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                        <TextBox Text="{Binding WantedAirport, UpdateSourceTrigger=PropertyChanged}" Width="84" MaxLength="8" CharacterCasing="Upper" Height="38" ToolTip="ICAO code of the airport you want to fly to, such as LTAI">
+                        <TextBox Text="{Binding WantedAirport, UpdateSourceTrigger=PropertyChanged}" Width="84" MaxLength="8" CharacterCasing="Upper" Height="38" Padding="8,0" ToolTip="ICAO code of the airport you want to fly to, such as LTAI">
                             <TextBox.InputBindings><KeyBinding Key="Enter" Command="{Binding RequestJobsCommand}"/></TextBox.InputBindings>
                         </TextBox>
                         <Button Content="Find jobs" Command="{Binding RequestJobsCommand}" Padding="14,0" Height="38" Margin="8,0,0,0"

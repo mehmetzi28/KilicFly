@@ -50,6 +50,13 @@ dotnet run --project src/KilicFly.App
 Pick a job on the board and press **Fly this job**, or press **New free flight** at the bottom. The bar at the
 bottom then says what to do next.
 
+### Real airline flights
+
+Press **Real airline flights** at the bottom and pick a flight from the list. SimBrief opens in the browser with it
+filled in; choose a route there (real-world ones are marked) and press Generate. KilicFly checks every 10 seconds for
+20 minutes and imports the plan by itself, then **Send plan to MSFS** sends it. The **SimBrief** button on a job works
+the same way. You need a free SimBrief account.
+
 ### Flight plans in MSFS 2024
 
 MSFS 2024 ignores plans sent over SimConnect. In KilicFly, open **Flight options** and press **Install** next to
@@ -73,3 +80,6 @@ Every threshold (takeoff speed, airport radius, debounce times, bounce rules) is
   and source page of each one are in `credits.json`, and in the app under Hangar > Photo credits. Keep that list with the photos.
 - The B612 font (`src/KilicFly.App/Assets/Fonts`) is under the SIL Open Font License, included as `OFL.txt`.
 - The coastlines on the job board map are Natural Earth data (public domain).
+- The airline flights come from the [Virtual Radar Server standing data](https://github.com/vradarserver/standing-data)
+  (CC0), downloaded once a week to `%LOCALAPPDATA%\KilicFly\airlines`. Volunteers keep it, so some flights are out of date.
+  Which ones are in the air comes from [adsb.lol](https://www.adsb.lol) (ODbL). Neither has the route (waypoints): that is SimBrief's.

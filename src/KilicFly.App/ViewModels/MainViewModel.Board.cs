@@ -153,7 +153,7 @@ public sealed partial class MainViewModel
     private Task WeatherSelected() => SelectedJob is { } j ? ShowBriefingAsync(j.Dep, j.Arr) : Task.CompletedTask;
 
     [RelayCommand(CanExecute = nameof(HasSelectedJob))]
-    private void SimBriefSelected() => OpenSimBrief(SelectedGroup);
+    private Task SimBriefSelected() => OpenSimBrief(SelectedGroup);
 
     /// <summary>A click on the map: chooses the first listed job to that airport, or the next one when it is chosen already.</summary>
     [RelayCommand]
