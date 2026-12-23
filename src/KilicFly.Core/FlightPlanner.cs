@@ -29,22 +29,25 @@ public sealed record FlightPlanModel(
     int EteMinutes,
     bool Vfr = false)
 {
+    /// <summary>What the pilot should know about the plan: the wind behind the runways, and weather too bad for VFR.</summary>
+    public IReadOnlyList<string> Notes { get; init; } = [];
+
     public string AltitudeText => CruiseAltFt >= 18_000 ? $"FL{CruiseAltFt / 100:000}" : $"{CruiseAltFt:N0} ft";
 
     public string RouteText => Waypoints.Count <= 2 ? "DCT" : string.Join(" ", Waypoints.Skip(1).SkipLast(1).Select(w => w.Ident));
 
     public string Summary =>
         $"{Departure.Icao}{(DepartureRunway is null ? "" : $" rwy {DepartureRunway}")} \u2192 {RouteText} \u2192 " +
-        $"{Arrival.Icao}{(ArrivalRunway is null ? "" : $" rwy {ArrivalRunway}")}, cruise {AltitudeText}, " +
+        $"{Arrival.Icao}{(ArrivalRunway is null ? "" : $" rwy {ArrivalRunway}")}, {(Vfr ? "VFR" : "IFR")}, cruise {AltitudeText}, " +
         $"{RouteNm:F0} nm, about {EteMinutes / 60}:{EteMinutes % 60:00}";
 
     public string FileName => $"KilicFly {Departure.Icao}-{Arrival.Icao}.pln";
 }
 
 /// <summary>
-/// Builds a realistic IFR plan from what OurAirports has: VOR-to-VOR routing along the great circle,
-/// a cruise level that suits the aircraft and the distance and follows the semicircular rule, and the
-/// runway end best lined up with the departure and arrival courses. There are no airways or SIDs/STARs
+/// Builds a realistic plan from what OurAirports has: VFR for small planes and IFR for the rest, VOR-to-VOR
+/// routing along the great circle, a cruise level that suits the aircraft and the distance and follows the
+/// semicircular rule, and the runways that face the wind (or the route when it's calm or unknown). There are no airways or SIDs/STARs
 /// in the free data; the sim's ATC and GPS add procedures on top.
 /// </summary>
 public static class FlightPlanner
@@ -71,6 +74,9 @@ public static class FlightPlanner
         _ => t.License switch { "RJ" or "AL" => 37_000, "TP" => 25_000, "MEP" => 16_000, _ => 10_000 },
     };
 
+    /// <summary>Small planes, which cruise below 18,000 ft, fly VFR. An unknown aircraft is planned as a small one.</summary>
+    public static bool FliesVfr(AircraftType? t) => CruiseCeilingFt(t) < 18_000;
+
     private static (double ClimbFtPerNm, double DescentFtPerNm, double CruiseShare) Profile(AircraftType? t) =>
         t?.License switch
         {
@@ -82,24 +88,26 @@ public static class FlightPlanner
 
     /// <summary>
     /// Cruise level: high enough to be worth the climb, low enough to leave a cruise segment, at least
-    /// 2,000 ft above the higher airport, and on the semicircular rule (odd thousands eastbound, even westbound).
+    /// 2,000 ft above the higher airport, and on the semicircular rule (odd thousands eastbound, even westbound,
+    /// and 500 ft more for VFR).
     /// </summary>
-    public static int CruiseAltitude(AircraftType? t, double directNm, double courseTrue, int depElevFt, int arrElevFt)
+    public static int CruiseAltitude(AircraftType? t, double directNm, double courseTrue, int depElevFt, int arrElevFt, bool vfr)
     {
         var (climb, descent, share) = Profile(t);
         var field = Math.Max(depElevFt, arrElevFt);
         var reachable = field + directNm * share / (1 / climb + 1 / descent);
         var floor = Math.Max(3_000, field + 2_000);
-        var target = Math.Clamp(reachable, floor, CruiseCeilingFt(t));
+        var target = Math.Max(floor, Math.Min(reachable, CruiseCeilingFt(t)));
 
         var eastbound = Norm(courseTrue) < 180;
-        int Level(int thousands) => thousands * 1_000;
+        var extra = vfr ? 500 : 0;
+        int Level(int thousands) => thousands * 1_000 + extra;
         bool Valid(int thousands) => eastbound ? thousands % 2 == 1 : thousands % 2 == 0;
 
-        var down = (int)Math.Floor(target / 1_000);
+        var down = (int)Math.Floor((target - extra) / 1_000);
         while (down > 0 && !Valid(down)) down--;
         if (Level(down) >= floor) return Level(down);
-        var up = (int)Math.Ceiling(floor / 1_000.0);
+        var up = (int)Math.Ceiling((floor - extra) / 1_000.0);
         while (!Valid(up)) up++;
         return Level(up);
     }
@@ -123,6 +131,28 @@ public static class FlightPlanner
             }
         }
         return best;
+    }
+
+    /// <summary>Wind lighter than this doesn't decide the runway.</summary>
+    private const int CalmBelowKt = 5;
+
+    /// <summary>The runway for the current wind, or for the course when the wind is calm, variable or unknown.</summary>
+    private static string? PickRunway(PlanAirport a, double courseTrue, AircraftType? type, Metar? weather, List<string> notes)
+    {
+        if (weather is null || weather.StrongestWind < CalmBelowKt ||
+            Metars.BestRunway(weather, a.Runways, type?.MinRunwayFt ?? 0) is not { } best)
+            return BestRunwayEnd(a, courseTrue);
+        var from = weather.Icao == a.Icao ? "" : $" (reported at {weather.Icao})";
+        var gusts = weather.GustKt is { } g ? $" gusting {g}" : "";
+        var note = $"Runway {best.Runway} at {a.Icao} for the wind: {weather.WindDir:000}\u00b0 {weather.WindKt} kt{gusts}{from}.";
+        if (!notes.Contains(note)) notes.Add(note);
+        return best.Runway;
+    }
+
+    private static void WarnIfTooBadForVfr(List<string> notes, params Metar?[] weather)
+    {
+        foreach (var m in weather.OfType<Metar>().Where(m => m.Category is FlightCategory.IFR or FlightCategory.LIFR).DistinctBy(m => m.Icao))
+            notes.Add($"\u26a0 The weather at {m.Icao} is too bad for VFR right now. {m.Decoded}.");
     }
 
     /// <summary>VORs roughly every 50 nm (low level) or 120 nm (high level) along the great circle.</summary>
@@ -162,12 +192,14 @@ public static class FlightPlanner
         return route;
     }
 
-    public static FlightPlanModel Build(PlanAirport dep, PlanAirport arr, AircraftType? type, IEnumerable<Navaid> navaids, Mission? mission = null)
+    public static FlightPlanModel Build(PlanAirport dep, PlanAirport arr, AircraftType? type, IEnumerable<Navaid> navaids, Mission? mission = null,
+        Metar? depWeather = null, Metar? arrWeather = null)
     {
-        if (mission is not null) return BuildMission(dep, type, mission);
+        if (mission is not null) return BuildMission(dep, type, mission, depWeather);
         var direct = Geo.DistanceNm(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
         var course = Geo.BearingDeg(dep.Lat, dep.Lon, arr.Lat, arr.Lon);
-        var alt = CruiseAltitude(type, direct, course, dep.ElevationFt, arr.ElevationFt);
+        var vfr = FliesVfr(type);
+        var alt = CruiseAltitude(type, direct, course, dep.ElevationFt, arr.ElevationFt, vfr);
         var vors = PickVors(dep, arr, navaids, high: alt >= 18_000);
 
         var points = new List<PlanWaypoint> { new(dep.Icao, "Airport", dep.Lat, dep.Lon, null, dep.ElevationFt, dep.Name) };
@@ -176,31 +208,37 @@ public static class FlightPlanner
 
         var first = points[1];
         var last = points[^2];
-        var depRwy = BestRunwayEnd(dep, Geo.BearingDeg(dep.Lat, dep.Lon, first.Lat, first.Lon));
-        var arrRwy = BestRunwayEnd(arr, Geo.BearingDeg(last.Lat, last.Lon, arr.Lat, arr.Lon));
+        var notes = new List<string>();
+        var depRwy = PickRunway(dep, Geo.BearingDeg(dep.Lat, dep.Lon, first.Lat, first.Lon), type, depWeather, notes);
+        var arrRwy = PickRunway(arr, Geo.BearingDeg(last.Lat, last.Lon, arr.Lat, arr.Lon), type, arrWeather, notes);
+
+        if (vfr) WarnIfTooBadForVfr(notes, depWeather, arrWeather);
 
         var routeNm = RouteLength(dep, arr, vors);
         var cruise = Math.Max(60, type?.CruiseKts ?? 110);
         var ete = (int)Math.Round(routeNm / cruise * 60 + 12);
         var routeType = vors.Count == 0 ? "Direct" : "VOR";
-        return new FlightPlanModel(dep, arr, depRwy, arrRwy, alt, routeType, points, direct, routeNm, ete);
+        return new FlightPlanModel(dep, arr, depRwy, arrRwy, alt, routeType, points, direct, routeNm, ete, vfr) { Notes = notes };
     }
 
     /// <summary>A visual flight from an airport past the mission's places and back.</summary>
-    private static FlightPlanModel BuildMission(PlanAirport home, AircraftType? type, Mission mission)
+    private static FlightPlanModel BuildMission(PlanAirport home, AircraftType? type, Mission mission, Metar? weather)
     {
         var places = mission.PlanPoints;
         var route = places.Select(p => (p.Lat, p.Lon)).Prepend((home.Lat, home.Lon)).Append((home.Lat, home.Lon)).ToList();
         var nm = route.Zip(route.Skip(1), (a, b) => Geo.DistanceNm(a.Item1, a.Item2, b.Item1, b.Item2)).Sum();
         var outbound = Geo.BearingDeg(home.Lat, home.Lon, places[0].Lat, places[0].Lon);
         var alt = mission.Kind == JobKind.Skydiving ? (int)Math.Ceiling((home.ElevationFt + mission.DropAglFt) / 500.0) * 500
-            : CruiseAltitude(type, nm / (places.Count + 1), outbound, home.ElevationFt, home.ElevationFt);
+            : CruiseAltitude(type, nm / (places.Count + 1), outbound, home.ElevationFt, home.ElevationFt, vfr: true);
         var points = new List<PlanWaypoint> { new(home.Icao, "Airport", home.Lat, home.Lon, null, home.ElevationFt, home.Name) };
         points.AddRange(places.Select((p, i) => new PlanWaypoint($"STOP{i + 1}", "User", p.Lat, p.Lon, null, alt, p.Icao)));
         points.Add(points[0]);
         var minutes = (int)Math.Round(nm / Math.Max(60, type?.CruiseKts ?? 110) * 60 + 12);
-        return new FlightPlanModel(home, home, BestRunwayEnd(home, outbound),
-            BestRunwayEnd(home, Geo.BearingDeg(places[^1].Lat, places[^1].Lon, home.Lat, home.Lon)), alt, "Direct", points, 0, nm, minutes, Vfr: true);
+        var notes = new List<string>();
+        var takeoff = PickRunway(home, outbound, type, weather, notes);
+        var landing = PickRunway(home, Geo.BearingDeg(places[^1].Lat, places[^1].Lon, home.Lat, home.Lon), type, weather, notes);
+        WarnIfTooBadForVfr(notes, weather);
+        return new FlightPlanModel(home, home, takeoff, landing, alt, "Direct", points, 0, nm, minutes, Vfr: true) { Notes = notes };
     }
 
     // ---------- the .PLN file ----------

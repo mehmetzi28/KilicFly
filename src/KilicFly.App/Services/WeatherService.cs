@@ -18,6 +18,8 @@ public sealed class WeatherService
     }
 
     public Metar? CachedMetar(string icao) => _cache.TryGetValue(icao, out var e) ? e.Metar : null;
+    /// <summary>The first report among these airports, which are given nearest first.</summary>
+    public Metar? NearestMetar(IEnumerable<string> icaos) => icaos.Select(CachedMetar).FirstOrDefault(m => m is not null);
     public string? CachedTaf(string icao) => _cache.TryGetValue(icao, out var e) ? e.Taf : null;
 
     /// <summary>Fetches the airports that aren't cached (one request for METARs, one for TAFs). False when offline.</summary>
