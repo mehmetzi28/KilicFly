@@ -79,7 +79,7 @@ public sealed class CompanyOperations(Database db)
             if (due.Count == 0) break;
         }
         if (catchUp > 0)
-            log.Insert(0, $"While KilicFly was closed, your AI pilots flew {catchUp} flight(s), net {catchUpNet:+#,0;-#,0;0} cr.");
+            log.Insert(0, $"While KilicFly was closed, your AI pilots flew {Wording.Count(catchUp, "flight")}, net {catchUpNet:+#,0;-#,0;0} cr.");
 
         // Salaries last, so income earned in the meantime counts before anyone is stood down for lack of money.
         var salaries = _company.PaySalaries(pilotId, nowUtc);

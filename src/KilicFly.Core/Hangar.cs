@@ -154,7 +154,7 @@ public static class HangarRules
         if (pax > t.Seats) return $"Needs {pax} seats, the {t.Name} has {t.Seats}";
         if (payloadLbs > t.MaxPayloadLbs) return $"Load {payloadLbs:N0} lb is over the {t.Name}'s {t.MaxPayloadLbs:N0} lb";
         if (distanceNm > t.RangeNm) return $"{distanceNm:F0} nm is beyond its {t.RangeNm:N0} nm range";
-        if (LicenseOrder(requiredLicense) > LicenseOrder(t.License)) return $"Needs a {requiredLicense} aircraft";
+        if (LicenseOrder(requiredLicense) > LicenseOrder(t.License)) return $"Needs {Wording.A(requiredLicense)} aircraft";
         return null;
     }
 

@@ -15,4 +15,13 @@ public static class TypedNumber
         s = Regex.IsMatch(s, @"^[+-]?[1-9]\d{0,2}([.,]\d{3})+$") ? s.Replace(",", "").Replace(".", "") : s.Replace(',', '.');
         return double.TryParse(s, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
     }
+
+    /// <summary>Reads an amount in whole credits: 25,000 and 25.000 are both 25000, and the cents of 25000.50 are dropped.</summary>
+    public static bool TryParseWhole(string? text, out long value)
+    {
+        value = 0;
+        if (!TryParse(text, out var number) || Math.Abs(number) > 1e15) return false;
+        value = (long)number;
+        return true;
+    }
 }

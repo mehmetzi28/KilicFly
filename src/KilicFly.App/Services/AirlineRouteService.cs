@@ -39,11 +39,22 @@ public sealed class AirlineRouteService
         if (_leaving is { } l && l.Dep == dep && DateTime.UtcNow - l.At < MaxAge) return l.Flights;
         var routes = await FileAsync(RoutesUrl, "routes.csv.gz");
         var airlines = await FileAsync(AirlinesUrl, "airlines.csv");
-        var flights = await Task.Run(() =>
+        List<AirlineFlight> flights;
+        try
         {
-            using var reader = new StreamReader(new GZipStream(File.OpenRead(routes), CompressionMode.Decompress));
-            return AirlineRoutes.Leaving(reader, AirlineRoutes.ReadAirlines(airlines), dep);
-        });
+            flights = await Task.Run(() =>
+            {
+                using var reader = new StreamReader(new GZipStream(File.OpenRead(routes), CompressionMode.Decompress));
+                return AirlineRoutes.Leaving(reader, AirlineRoutes.ReadAirlines(airlines), dep);
+            });
+        }
+        catch (InvalidDataException)
+        {
+            // Not kept for a week: the next try downloads them again.
+            File.Delete(routes);
+            File.Delete(airlines);
+            throw new InvalidDataException("the downloaded list was damaged. Try again in a moment.");
+        }
         _leaving = (dep, DateTime.UtcNow, flights);
         return flights;
     }

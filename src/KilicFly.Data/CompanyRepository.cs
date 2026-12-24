@@ -59,6 +59,14 @@ public sealed class CompanyRepository(Database db)
             """, new { pilotId }).ToList();
     }
 
+    /// <summary>Today's applicants, without anyone who works or worked for you: they can't be hired again.</summary>
+    public IReadOnlyList<AiPilotProfile> Applicants(long pilotId, DateOnly day)
+    {
+        using var c = db.Open();
+        var known = c.Query<string>("SELECT name FROM ai_pilots WHERE pilot_id = @pilotId", new { pilotId }).ToHashSet();
+        return Company.Candidates(pilotId, day).Where(a => !known.Contains(a.Name)).DistinctBy(a => a.Name).ToList();
+    }
+
     public string? Hire(long pilotId, AiPilotProfile who, DateTime nowUtc)
     {
         using var c = db.Open();
@@ -106,7 +114,7 @@ public sealed class CompanyRepository(Database db)
                 """, new { aid, pilotId }, tx);
             if (a.Ownership != "owned") return "AI pilots only fly aircraft you own.";
             var license = c.ExecuteScalar<string>("SELECT license FROM ai_pilots WHERE id = @aiId", new { aiId }, tx)!;
-            if (!Company.CanFly(license, a.License)) return $"{a.Reg} needs a {a.License} pilot.";
+            if (!Company.CanFly(license, a.License)) return $"{a.Reg} needs {Wording.A(a.License)} pilot.";
             if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM ai_pilots WHERE aircraft_id = @aid AND id <> @aiId AND fired = 0", new { aid, aiId }, tx) > 0)
                 return $"{a.Reg} already has a pilot.";
             if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM flight_logs WHERE aircraft_id = @aid AND result = 'in_progress'", new { aid }, tx) > 0)

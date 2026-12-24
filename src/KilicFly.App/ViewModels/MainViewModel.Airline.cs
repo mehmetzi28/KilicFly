@@ -126,7 +126,7 @@ public sealed partial class MainViewModel
             r => r.Flight, r => r.InTheAir).ToList();
         if (_airlineAll.Count == 0) return;
         var flying = AirlineFlights.Count(r => r.InTheAir);
-        AirlineStatus = $"{AirlineFlights.Count:N0} flights{(flying > 0 ? $", {flying} in the air now (listed first)" : "")}."
+        AirlineStatus = $"{Wording.Count(AirlineFlights.Count, "flight")}{(flying > 0 ? $", {flying} in the air now (listed first)" : "")}."
             + (AirlineFlights.Count == 0 && AirlineOnlyMine ? " Untick the box to see those your aircraft can't do." : "");
     }
 

@@ -257,6 +257,14 @@
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13.5" Margin="0,0,0,8"
                                    Text="Your standing with each airport's customers, 0 to 100 (everyone starts at 50). Good deliveries raise it; failed, late or hard-landed jobs lower it. Higher standing means more jobs (8 to 16) and up to 10 % better pay there."/>
+                        <TextBlock DockPanel.Dock="Top" Text="No airports yet. Deliver a job, and both of its airports appear here." Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,0,0,10">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers><DataTrigger Binding="{Binding Standings.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <DataGrid ItemsSource="{Binding Standings}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Airport" Binding="{Binding Icao}" Width="90"/>
@@ -271,6 +279,15 @@
                 </TabItem>
                 <TabItem Header="Logbook">
                 <Border Padding="24,18">
+                    <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="No flights yet. Every flight you finish is listed here. Click one to see its track on the map." Foreground="{StaticResource Soft}" TextWrapping="Wrap" Margin="0,0,0,10">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers><DataTrigger Binding="{Binding Logbook.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <DataGrid ItemsSource="{Binding Logbook}" SelectedItem="{Binding SelectedFlight}">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Date" Binding="{Binding Date}" SortMemberPath="BlockOffUtc" Width="140"/>
@@ -283,6 +300,7 @@
                                 <DataGridTextColumn Header="Result" Binding="{Binding ResultText}" SortMemberPath="Result" Width="110"/>
                             </DataGrid.Columns>
                         </DataGrid>
+                    </DockPanel>
                 </Border>
                 </TabItem>
                 <TabItem Header="Finance">

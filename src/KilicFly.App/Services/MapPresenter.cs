@@ -32,7 +32,7 @@ public sealed class MapPresenter
     private readonly MemoryLayer _track = new("Track");
     private readonly MemoryLayer _aircraft = new("Aircraft");
     private readonly MemoryLayer _ai = new("Company flights");
-    private readonly List<Coordinate> _trackPoints = [];
+    private readonly List<(double Lat, double Lon)> _trackPoints = [];
     private MapPoint? _lastTrack;
     private const int MaxTrackPoints = 2_000;
     private double _trackStepNm = 0.05;
@@ -181,7 +181,7 @@ public sealed class MapPresenter
     {
         if (recordTrack && (_lastTrack is not { } last || Core.Geo.DistanceNm(last.Lat, last.Lon, at.Lat, at.Lon) > _trackStepNm))
         {
-            _trackPoints.Add(ToCoordinate(at));
+            _trackPoints.Add((at.Lat, at.Lon));
             _lastTrack = at;
             if (_trackPoints.Count > MaxTrackPoints)
             {
@@ -210,7 +210,7 @@ public sealed class MapPresenter
     {
         _followAircraft = false;
         _trackPoints.Clear();
-        _trackPoints.AddRange(track.Select(ToCoordinate));
+        _trackPoints.AddRange(track.Select(p => (p.Lat, p.Lon)));
         _lastTrack = null;
         DrawTrack();
         ShowRoute(from, fromIcao, to, toIcao);
@@ -228,7 +228,7 @@ public sealed class MapPresenter
         var features = new List<IFeature>();
         if (_trackPoints.Count > 1)
         {
-            var line = new GeometryFeature(new LineString([.. _trackPoints]));
+            var line = new GeometryFeature(Pieces(Core.RouteMapView.CutAt180(_trackPoints)));
             line.Styles.Add(new VectorStyle { Line = new Pen(Color.FromString("#FF5FA2"), 3) });
             features.Add(line);
         }
@@ -264,7 +264,12 @@ public sealed class MapPresenter
         return f;
     }
 
-    private static LineString Line(IEnumerable<MapPoint> points) => new([.. points.Select(ToCoordinate)]);
+    /// <summary>A line along the shortest route, which is where the aircraft fly. On this map that is a curve.</summary>
+    private static MultiLineString Line(IEnumerable<MapPoint> points) =>
+        Pieces(Core.RouteMapView.MapLine(points.Select(p => (p.Lat, p.Lon)).ToList()));
+
+    private static MultiLineString Pieces(IReadOnlyList<IReadOnlyList<(double Lat, double Lon)>> pieces) =>
+        new([.. pieces.Where(p => p.Count > 1).Select(p => new LineString([.. p.Select(x => ToCoordinate(new MapPoint(x.Lat, x.Lon)))]))]);
 
     private static Coordinate ToCoordinate(MapPoint p)
     {
