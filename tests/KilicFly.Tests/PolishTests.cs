@@ -66,6 +66,17 @@ public class PolishTests
         Assert.False(Scorer.IsHard(null, GameModes.Normal.Rules));
     }
 
+    [Fact]
+    public void The_touchdown_message_rates_like_the_result()
+    {
+        var at = new AirportRef("LTBA", 41, 29);
+        var tracker = new FlightTracker(new FlightPlan(at, at, 400, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60))) { Rating = GameModes.Casual.Rules };
+        var said = new List<string>();
+        tracker.EventLogged += e => { if (e.Kind == "touchdown") said.Add(e.Detail); };
+        new FakeSim(tracker).FlyPattern(-600);
+        Assert.EndsWith("Firm", Assert.Single(said));
+    }
+
     // ---------- lines on the map ----------
 
     [Fact]

@@ -1470,7 +1470,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (o.Aircraft is { } ac)
         {
             lines.Add("");
-            lines.Add($"{ac.Registration} {ac.Type.Name}{(ac.Rented ? " (rented)" : $": condition -{o.ConditionLoss:F1} %")}");
+            lines.Add($"{ac.Registration} {ac.Type.Name}{(ac.Rented ? " (rented)" : o.ConditionLoss < 0.05 ? ": no noticeable wear" : $": condition -{o.ConditionLoss:F1} %")}");
             lines.AddRange(o.Charges.Select(c => $"{-c.Amount,8:#,0}  {c.Note}"));
         }
         lines.AddRange(s.Warnings.Select(w => $"\u26a0 {w}"));

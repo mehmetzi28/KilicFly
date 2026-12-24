@@ -88,6 +88,7 @@ public class HangarTests
         Assert.NotNull(HangarRules.JobProblem(C172, 100, 0, 100, "TP"));
 
         Assert.True(C172.MatchesTitle("C172SP G1000 Passengers"));   // Mehmet's MSFS 2024 title
+        Assert.True(C172.MatchesTitle("Cessna Skyhawk G1000 Asobo"));  // a Skyhawk without its number
         Assert.False(C172.MatchesTitle("Beechcraft Baron G58"));
         Assert.True(C208.MatchesTitle("Cessna Grand Caravan EX"));
     }
