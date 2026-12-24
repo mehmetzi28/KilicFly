@@ -118,11 +118,12 @@ public sealed partial class MainViewModel
     {
         var to = IcaoCode.Clean(AirlineTo);
         var airline = AirlineFilter.Trim();
-        AirlineFlights = _airlineAll.Where(r => (!AirlineOnlyMine || r.Problem.Length == 0)
+        // After the filters, so that typing a callsign still finds a flight the list left out.
+        AirlineFlights = AirlineRoutes.OnePerAirport(_airlineAll.Where(r => (!AirlineOnlyMine || r.Problem.Length == 0)
             && (to.Length == 0 || r.Arr.StartsWith(to, StringComparison.OrdinalIgnoreCase) || r.ArrName.Contains(AirlineTo.Trim(), StringComparison.OrdinalIgnoreCase))
             && (airline.Length == 0 || r.Airline.Contains(airline, StringComparison.OrdinalIgnoreCase)
-                || r.Name.StartsWith(airline, StringComparison.OrdinalIgnoreCase) || r.Flight.Callsign.StartsWith(airline, StringComparison.OrdinalIgnoreCase)))
-            .ToList();
+                || r.Name.StartsWith(airline, StringComparison.OrdinalIgnoreCase) || r.Flight.Callsign.StartsWith(airline, StringComparison.OrdinalIgnoreCase))),
+            r => r.Flight, r => r.InTheAir).ToList();
         if (_airlineAll.Count == 0) return;
         var flying = AirlineFlights.Count(r => r.InTheAir);
         AirlineStatus = $"{AirlineFlights.Count:N0} flights{(flying > 0 ? $", {flying} in the air now (listed first)" : "")}."

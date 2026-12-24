@@ -43,6 +43,17 @@ public class AirlineRouteTests
     }
 
     [Fact]
+    public void Lists_one_flight_per_airline_and_destination()
+    {
+        static AirlineFlight F(string callsign, string number, string arr) => new(callsign, callsign[..3], number, callsign[..3] == "THY" ? "TK" : "PC", "", "LTFM", arr);
+        AirlineFlight[] all = [F("THY9GR", "9GR", "LTBJ"), F("THY2310", "2310", "LTBJ"), F("PGT5A", "5A", "LTBJ"), F("THY2400", "2400", "LTAI"), F("THY2402", "2402", "LTAI")];
+        string[] Listed(params string[] flying) => AirlineRoutes.OnePerAirport(all, f => f, f => flying.Contains(f.Callsign)).Select(f => f.Callsign).ToArray();
+
+        Assert.Equal(["THY2310", "PGT5A", "THY2400"], Listed()); // a ticket number before a scrambled callsign
+        Assert.Equal(["THY9GR", "PGT5A", "THY2402"], Listed("THY9GR", "THY2402")); // the one in the air first
+    }
+
+    [Fact]
     public void Reads_what_is_in_the_air()
     {
         var live = AirlineRoutes.ReadLive("""

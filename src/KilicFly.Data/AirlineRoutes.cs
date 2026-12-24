@@ -52,6 +52,14 @@ public static class AirlineRoutes
         return flights;
     }
 
+    /// <summary>
+    /// One flight per airline and destination, in the order they came. The one kept is in the air now if any is, else one
+    /// with a ticket number rather than a scrambled callsign.
+    /// </summary>
+    public static IEnumerable<T> OnePerAirport<T>(IEnumerable<T> rows, Func<T, AirlineFlight> flight, Func<T, bool> inTheAir) =>
+        rows.GroupBy(r => (flight(r).AirlineIcao, flight(r).Dep, flight(r).Arr))
+            .Select(g => g.OrderByDescending(inTheAir).ThenByDescending(r => flight(r).Name != flight(r).Callsign).First());
+
     /// <summary>Callsign -> aircraft type of what is flying, from adsb.lol's aircraft list.</summary>
     public static IReadOnlyDictionary<string, string> ReadLive(string json)
     {
