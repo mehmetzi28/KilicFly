@@ -64,6 +64,18 @@ function Invoke-Dotnet($arguments, $what, $form) {
     return $p.ExitCode
 }
 
+# Tell Windows the app file was replaced, and give it a moment. When the app opened in the same second as the
+# swap, its taskbar button showed the default program picture until the next start.
+function Update-ShellIcon($path) {
+    try {
+        Add-Type -Namespace KilicFly -Name Shell -MemberDefinition '[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);'
+        # SHCNE_UPDATEITEM, with SHCNF_PATHW + SHCNF_FLUSH: returns once Windows has handled it.
+        [KilicFly.Shell]::SHChangeNotify(0x2000, 0x1005, $path, [IntPtr]::Zero)
+        Start-Sleep -Seconds 2
+    }
+    catch { Write-Log "Could not refresh the icon: $_" } # only a picture: never stop the start for it
+}
+
 function Update-KilicFly {
     $sourceFile = Join-Path $home_ 'source.txt'
     if (-not (Test-Path $sourceFile)) { return }
@@ -120,6 +132,7 @@ function Update-KilicFly {
         }
         if (Test-Path $old) { Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue }
         Set-Content -Path $stampFile -Value $stamp
+        Update-ShellIcon $exe
         # The launcher updates itself too; the new copy is used from the next start.
         $newLauncher = Join-Path $root 'launch.ps1'
         if ((Test-Path $newLauncher) -and ((Get-FileHash $newLauncher).Hash -ne (Get-FileHash $PSCommandPath).Hash)) {
