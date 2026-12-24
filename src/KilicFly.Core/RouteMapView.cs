@@ -121,4 +121,43 @@ public sealed record RouteMapView(double Lat, double Lon, double PxPerDeg, doubl
         points.Add((lat2, lon2));
         return points;
     }
+
+    /// <summary>
+    /// A line past these places for a flat map that ends at the 180th meridian: each leg follows the shortest route,
+    /// and a line that crosses that meridian is cut there instead of running back across the whole map.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<(double Lat, double Lon)>> MapLine(IReadOnlyList<(double Lat, double Lon)> places)
+    {
+        var points = places.Take(1).ToList();
+        for (var i = 1; i < places.Count; i++)
+        {
+            var (from, to) = (places[i - 1], places[i]);
+            var parts = Math.Clamp((int)(Geo.DistanceNm(from.Lat, from.Lon, to.Lat, to.Lon) / 50), 1, 96);
+            points.AddRange(GreatCircle(from.Lat, from.Lon, to.Lat, to.Lon, parts).Skip(1));
+        }
+        return CutAt180(points);
+    }
+
+    /// <summary>The same points, in a new piece wherever they step over the 180th meridian.</summary>
+    public static IReadOnlyList<IReadOnlyList<(double Lat, double Lon)>> CutAt180(IReadOnlyList<(double Lat, double Lon)> points)
+    {
+        var pieces = new List<IReadOnlyList<(double Lat, double Lon)>>();
+        var piece = new List<(double Lat, double Lon)>();
+        foreach (var p in points)
+        {
+            if (piece.Count > 0 && Math.Abs(p.Lon - piece[^1].Lon) > 180)
+            {
+                var last = piece[^1];
+                var edge = last.Lon > 0 ? 180.0 : -180.0;
+                var step = p.Lon + 2 * edge - last.Lon; // degrees to the next point, going over the edge
+                var lat = step == 0 ? last.Lat : last.Lat + (p.Lat - last.Lat) * (edge - last.Lon) / step;
+                piece.Add((lat, edge));
+                pieces.Add(piece);
+                piece = [(lat, -edge)];
+            }
+            piece.Add(p);
+        }
+        if (piece.Count > 0) pieces.Add(piece);
+        return pieces;
+    }
 }

@@ -24,6 +24,10 @@ public static class Scorer
         _ => LandingRating.Damaging,
     };
 
+    /// <summary>A hard landing or worse, by the difficulty's own rating. A landing nobody measured is not.</summary>
+    public static bool IsHard(double? vsFpm, ScoringRules rules) =>
+        vsFpm is { } vs && Classify(vs * rules.LandingFactor) >= LandingRating.Hard;
+
     public static ScoreResult Score(FlightReport r, FlightPlan plan, int reward, int xpReward, ScoringRules? rules = null)
     {
         rules ??= ScoringRules.Normal;
@@ -48,7 +52,7 @@ public static class Scorer
             LandingRating.Hard => -25,
             _ => -50,
         });
-        Add($"{r.Bounces} bounce(s)", -5 * r.Bounces);
+        Add(Wording.Count(r.Bounces, "bounce"), -5 * r.Bounces);
         Add($"Peak load {r.MaxG:F1} G", r.MaxG > 3.5 ? -25 : r.MaxG > 2.5 ? -10 : 0);
         Add($"Negative load {r.MinG:F1} G", r.MinG < -0.5 ? -10 : 0);
         Add($"Overspeed {r.OverspeedSeconds:F0} s", -Math.Min(30, (int)r.OverspeedSeconds));

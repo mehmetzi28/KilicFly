@@ -17,10 +17,15 @@ public sealed class WeatherService
         return h;
     }
 
-    public Metar? CachedMetar(string icao) => _cache.TryGetValue(icao, out var e) ? e.Metar : null;
+    /// <summary>Without internet the last report stays in use this long. After that it says nothing about the weather now.</summary>
+    private static readonly TimeSpan Outdated = TimeSpan.FromHours(2);
+
+    public Metar? CachedMetar(string icao) => Usable(icao)?.Metar;
     /// <summary>The first report among these airports, which are given nearest first.</summary>
     public Metar? NearestMetar(IEnumerable<string> icaos) => icaos.Select(CachedMetar).FirstOrDefault(m => m is not null);
-    public string? CachedTaf(string icao) => _cache.TryGetValue(icao, out var e) ? e.Taf : null;
+    public string? CachedTaf(string icao) => Usable(icao)?.Taf;
+    private (Metar? Metar, string? Taf, DateTime At)? Usable(string icao) =>
+        _cache.TryGetValue(icao, out var e) && DateTime.UtcNow - e.At < Outdated ? e : null;
 
     /// <summary>Fetches the airports that aren't cached (one request for METARs, one for TAFs). False when offline.</summary>
     public async Task<bool> RefreshAsync(IEnumerable<string> icaos)

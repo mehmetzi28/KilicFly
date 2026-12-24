@@ -85,6 +85,9 @@ public sealed class FlightTracker
     /// </summary>
     public bool SimRestarted { get; set; }
 
+    /// <summary>The difficulty's rules, so that the touchdown message rates a landing like the result will.</summary>
+    public ScoringRules Rating { get; set; } = ScoringRules.Normal;
+
     /// <summary>Raised when an interrupted flight carries on. The argument is the time it stood still.</summary>
     public event Action<TimeSpan>? Resumed;
 
@@ -467,7 +470,7 @@ public sealed class FlightTracker
         _simTouchdownMaxFps = Math.Abs(t.TouchdownNormalVelocityFps);
         Report.SimTouchdownFpm = null;
 
-        Log(t.TimeUtc, "touchdown", $"Touchdown at {vs:F0} fpm, {Scorer.Classify(vs)}");
+        Log(t.TimeUtc, "touchdown", $"Touchdown at {vs:F0} fpm, {Scorer.Classify(vs * Rating.LandingFactor)}");
         StopsFinished(_mission?.Landed(), t.TimeUtc);
         SetPhase(FlightPhase.Rollout, t.TimeUtc);
     }
@@ -518,7 +521,7 @@ public sealed class FlightTracker
                     Report.SimTouchdownFpm = null;
                     _touchdownUtc = t.TimeUtc;
                     _simTouchdownMaxFps = Math.Abs(t.TouchdownNormalVelocityFps);
-                    Log(t.TimeUtc, "touchdown", $"Harder touchdown after the bounce at {vs:F0} fpm, {Scorer.Classify(vs)}");
+                    Log(t.TimeUtc, "touchdown", $"Harder touchdown after the bounce at {vs:F0} fpm, {Scorer.Classify(vs * Rating.LandingFactor)}");
                 }
             }
             _bounceLiftoffUtc = null;

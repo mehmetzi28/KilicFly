@@ -51,7 +51,7 @@ public static class HangarRules
     public static readonly IReadOnlyList<AircraftType> Catalog =
     [
         new(1, "Cessna 152", "C152", "152", "SEP", 1, 350, 150, "AVGAS", 36, 95, 350, 1_400, true, 90_000, 600),
-        new(2, "Cessna 172 Skyhawk", "C172", "172", "SEP", 3, 800, 318, "AVGAS", 55, 115, 500, 1_600, true, 180_000, 900),
+        new(2, "Cessna 172 Skyhawk", "C172", "172|Skyhawk", "SEP", 3, 800, 318, "AVGAS", 55, 115, 500, 1_600, true, 180_000, 900),
         new(3, "CubCrafters XCub", "XCUB", "XCub|X Cub", "SEP", 1, 400, 300, "AVGAS", 50, 105, 450, 800, true, 160_000, 830),
         new(4, "Beechcraft Baron G58", "BE58", "Baron", "MEP", 5, 1_200, 1_000, "AVGAS", 180, 190, 900, 2_500, false, 650_000, 2_600),
         new(5, "Cessna 208 Grand Caravan", "C208", "Caravan|208", "TP", 9, 2_500, 2_224, "JETA", 380, 180, 900, 2_200, true, 1_200_000, 4_500),
@@ -154,7 +154,7 @@ public static class HangarRules
         if (pax > t.Seats) return $"Needs {pax} seats, the {t.Name} has {t.Seats}";
         if (payloadLbs > t.MaxPayloadLbs) return $"Load {payloadLbs:N0} lb is over the {t.Name}'s {t.MaxPayloadLbs:N0} lb";
         if (distanceNm > t.RangeNm) return $"{distanceNm:F0} nm is beyond its {t.RangeNm:N0} nm range";
-        if (LicenseOrder(requiredLicense) > LicenseOrder(t.License)) return $"Needs a {requiredLicense} aircraft";
+        if (LicenseOrder(requiredLicense) > LicenseOrder(t.License)) return $"Needs {Wording.A(requiredLicense)} aircraft";
         return null;
     }
 

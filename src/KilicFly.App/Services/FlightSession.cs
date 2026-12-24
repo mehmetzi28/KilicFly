@@ -198,6 +198,7 @@ public sealed class FlightSession : IDisposable
     private void Track(FlightTracker tracker)
     {
         var flightId = _flightId;
+        tracker.Rating = _mode.Rules;
         tracker.PhaseChanged += c =>
         {
             _logbook.AddEvent(flightId, new FlightEvent(c.TimeUtc, "phase", $"{c.From} -> {c.To}"));

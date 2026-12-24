@@ -18,12 +18,20 @@ public sealed record AirlineFlight(string Callsign, string AirlineIcao, string F
 /// </summary>
 public static class AirlineRoutes
 {
-    /// <summary>Reads airlines.csv (Code,Name,ICAO,IATA,...) into code -> (name, IATA code).</summary>
+    /// <summary>
+    /// Reads airlines.csv (Code,Name,ICAO,IATA,...) into code -> (name, IATA code). Throws InvalidDataException when the
+    /// file is something else, such as the sign-in page of a hotel network.
+    /// </summary>
     public static IReadOnlyDictionary<string, (string Name, string Iata)> ReadAirlines(string path)
     {
         var airlines = new Dictionary<string, (string, string)>(StringComparer.OrdinalIgnoreCase);
         foreach (var row in AirportImporter.ReadCsv(path))
-            airlines[row["Code"]] = (row["Name"].Trim(), row["IATA"].Trim());
+        {
+            if (!row.TryGetValue("Code", out var code) || !row.TryGetValue("Name", out var name) || !row.TryGetValue("IATA", out var iata))
+                throw new InvalidDataException("The list of airlines is damaged.");
+            airlines[code] = (name.Trim(), iata.Trim());
+        }
+        if (airlines.Count == 0) throw new InvalidDataException("The list of airlines is empty.");
         return airlines;
     }
 

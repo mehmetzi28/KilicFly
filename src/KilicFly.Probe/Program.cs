@@ -123,7 +123,7 @@ client.TelemetryReceived += t =>
         Console.WriteLine($"\n\n=== {ph}: {r.DepartureIcao} -> {r.ActualArrivalIcao ?? "?"} ===");
         Console.WriteLine($"Block {r.BlockMinutes:F0} min, air {r.AirMinutes:F0} min, {r.DistanceFlownNm:F0} nm, fuel used {r.FuelUsedLbs:F0} lb");
         var simSays = r.SimTouchdownFpm is { } sv ? $"sim says {sv:F0}" : "sim gave no figure";
-        Console.WriteLine($"Landing {r.LandingVsFpm:F0} fpm ({simSays}), {r.LandingG:F2} G, {r.Bounces} bounce(s)");
+        Console.WriteLine($"Landing {r.LandingVsFpm:F0} fpm ({simSays}), {r.LandingG:F2} G, {Wording.Count(r.Bounces, "bounce")}");
         foreach (var line in score.Lines) Console.WriteLine($"  {line.Points,4}  {line.Reason}");
         Console.WriteLine($"Score {score.Score}/100   Payout {score.Payout:N0}   XP {score.Xp}   Wear {score.WearPct}%");
         foreach (var w in score.Warnings) Console.WriteLine($"  ! {w}");

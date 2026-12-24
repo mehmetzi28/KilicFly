@@ -57,9 +57,9 @@ public static class Failures
     {
         if (phase != FlightPhase.Completed || payout <= 0) return null;
         if (diverted)
-            return new Charge("bonus", -payout * 2, $"Diverted after a {failure.Name}: 75 % of the pay instead of 25 %");
+            return new Charge("bonus", -payout * 2, $"Diverted after {Wording.A(failure.Name)}: 75 % of the pay instead of 25 %");
         return new Charge("bonus", -(int)(Math.Round(payout * HandledBonusShare / 10) * 10),
-            $"Handled a {failure.Name}: {HandledBonusShare:P0} bonus");
+            $"Handled {Wording.A(failure.Name)}: {HandledBonusShare:P0} bonus");
     }
 }
 

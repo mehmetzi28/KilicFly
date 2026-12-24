@@ -10,7 +10,7 @@ public sealed record SimBriefPlan(
     double? DistanceNm, string? FlightNumber, string? PlnUrl, string? PlnFileName, DateTime? GeneratedUtc)
 {
     public string Summary =>
-        $"{Origin} \u2192 {Destination} in a {AircraftIcao}, {(CruiseFt >= 18000 ? $"FL{CruiseFt / 100:000}" : $"{CruiseFt:N0} ft")}, " +
+        $"{Origin} \u2192 {Destination} in {Wording.A(AircraftIcao)}, {(CruiseFt >= 18000 ? $"FL{CruiseFt / 100:000}" : $"{CruiseFt:N0} ft")}, " +
         $"block fuel {RampFuelLbs:N0} lb, payload {PayloadLbs:N0} lb{(Pax > 0 ? $" ({Pax} pax)" : "")}";
 
     public bool Matches(string dep, string arr) =>
