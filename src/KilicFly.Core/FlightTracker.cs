@@ -25,11 +25,13 @@ public sealed class FlightTracker
     private double _gSmooth = 1.0;
     private DateTime? _flippedSince;
     private MissionTracker? _mission;
+    private readonly CourseWatch _course;
 
     public FlightTracker(FlightPlan plan, FlightRules? rules = null)
     {
         _plan = plan;
         _rules = rules ?? new FlightRules();
+        _course = new CourseWatch(plan.Arrival);
         Report.DepartureIcao = plan.Departure.Icao;
         Report.PlannedArrivalIcao = plan.Arrival.Icao;
         Report.StopsTotal = plan.Mission?.Stops.Count ?? 0;
@@ -439,6 +441,10 @@ public sealed class FlightTracker
             _fuelWarned = true;
             Log(t.TimeUtc, "warning", "No fuel burn detected: is fuel consumption (unlimited fuel) turned off in the sim's assistance settings?");
         }
+
+        // Missions wander about on purpose.
+        if (_mission is null && _course.Check(t))
+            Log(t.TimeUtc, "warning", $"\u26a0 You are flying toward 0\u00b0 N, 0\u00b0 E, not {_plan.Arrival.Icao}. The next waypoint in the aircraft's flight plan has probably lost its position: delete it or fly direct to the one after it.");
 
         var wanted = t.VerticalSpeedFpm > _rules.ClimbFpm ? FlightPhase.Climb
                    : t.VerticalSpeedFpm < -_rules.ClimbFpm ? FlightPhase.Descent

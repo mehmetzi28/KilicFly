@@ -329,7 +329,9 @@ public sealed class FlightSession : IDisposable
             _sim.ApplyLoadout(load with { FuelLbs = null }); // never touch the fuel again: some of it may be burned
         }
         else text = $"The aircraft doesn't keep the load KilicFly puts in ({t.PayloadLbs:N0} lb on board now). Enter {what} on the aircraft's own tablet if it has one. It won't cost you points.";
-        _logbook.AddEvent(_flightId, new FlightEvent(t.TimeUtc, "payload", text));
+        _logbook.AddEvent(_flightId, new FlightEvent(t.TimeUtc, "payload",
+            // The weights as the sim gave them: "0 lb" alone can't tell an empty aircraft from a wrong total or empty weight.
+            $"{text} [total {t.TotalWeightLbs:F0}, empty {t.EmptyWeightLbs:F0}, fuel {t.FuelLbs:F0} lb]"));
         Message?.Invoke(text);
     }
 

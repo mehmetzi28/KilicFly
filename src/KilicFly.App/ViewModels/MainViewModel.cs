@@ -1490,8 +1490,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         RefreshBoard();
     }
 
+    private readonly MessageLog _messageLog = new(Path.Combine(Path.GetDirectoryName(App.CrashLogPath)!, "messages.log"));
+
     private void AddLog(string m)
     {
+        _messageLog.Add(DateTime.Now, m);
         LastMessage = m;
         if (FreeFlightOpen || OptionsOpen || AirlineOpen) CardMessage = m;
         Events.Insert(0, $"{DateTime.Now:HH:mm:ss}  {m}");
